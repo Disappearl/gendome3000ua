@@ -1,0 +1,17 @@
+# личное и служебное — в открытый доступ не попадает
+data/
+.venv/
+__pycache__/
+*.pyc
+*.lnk
+*.log
+# материалы разбора протокола (приложение производителя, перехваты, снимки)
+apk/
+captures/
+shots/
+tools/guess_key.py
+tools/apk_strings.py
+tools/crc_check.py
+tools/decompile.py
+tools/probe.py
+tools/reassemble.py

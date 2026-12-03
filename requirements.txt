@@ -1,0 +1,10 @@
+# Проверено на Python 3.12 (Windows 11). Версии закреплены — с ними программа проверена.
+bleak==3.1.0
+pycryptodome==4.7.0
+pillow==13.0.0
+pywebview==6.2.1
+pythonnet==3.2.1
+# чтение даты с картинки графика отключений (распознавание текста Windows); без них график спросит дату
+winrt-Windows.Media.Ocr==4!10.0.28000.2957
+winrt-Windows.Graphics.Imaging==4!10.0.28000.2957
+winrt-Windows.Globalization==4!10.0.28000.2957

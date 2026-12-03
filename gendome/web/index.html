@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Станция Gendome</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="side">
+  <div class="brand">
+    <div class="logo">
+      <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V4h8v2"/><path d="M12.5 9.5 10 13.5h4L11.5 17.5"/></svg>
+    </div>
+    <div>
+      <div class="brand-name">Gendome</div>
+      <div class="brand-sub">Home 3000</div>
+    </div>
+  </div>
+  <nav>
+    <a href="#overview" data-tab="overview">
+      <svg viewBox="0 0 24 24"><path d="M4 13a8 8 0 1 1 16 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.4"/><path d="M4 17h16"/></svg>
+      <span>Обзор</span></a>
+    <a href="#outages" data-tab="outages">
+      <svg viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7z"/><path d="M3 3l18 18"/></svg>
+      <span>Отключения</span></a>
+    <a href="#usage" data-tab="usage">
+      <svg viewBox="0 0 24 24"><path d="M5 20V11"/><path d="M10 20V5"/><path d="M15 20v-7"/><path d="M20 20V8"/></svg>
+      <span>Потребление</span></a>
+    <a href="#battery" data-tab="battery">
+      <svg viewBox="0 0 24 24"><rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3"/><path d="M7 11v3"/><path d="M10.5 11v3"/><path d="M14 11v3"/></svg>
+      <span>Батарея</span></a>
+    <a href="#settings" data-tab="settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span>Настройки</span></a>
+  </nav>
+  <div class="ver" id="ver"></div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="conn-text">…</span></div>
+</aside>
+
+<main>
+  <!-- ОБЗОР -->
+  <section id="tab-overview" class="tab">
+    <header><h1>Обзор</h1><p class="sub" id="ov-sub">Текущее состояние станции</p></header>
+    <div class="grid hero-grid">
+      <div class="card hero">
+        <div class="ring-wrap">
+          <svg class="ring" viewBox="0 0 120 120">
+            <defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#7cf0a0"/><stop offset="1" stop-color="#3fb36a"/></linearGradient></defs>
+            <circle class="ring-bg" cx="60" cy="60" r="50"/>
+            <circle class="ring-fg" id="ring" cx="60" cy="60" r="50"/>
+          </svg>
+          <div class="ring-text"><div class="big" id="soc">—</div><div class="small">заряд</div></div>
+        </div>
+        <div class="hero-info">
+          <div class="pill" id="grid-pill"><span class="dot"></span><span id="grid-text">—</span></div>
+          <h2 id="state-title">—</h2>
+          <p class="muted" id="state-sub">—</p>
+          <div class="flow">
+            <div><span class="label">Вход</span><span class="val amber" id="in-w">—</span></div>
+            <div class="arrow">→</div>
+            <div><span class="label">Батарея</span><span class="val" id="batt-w">—</span></div>
+            <div class="arrow">→</div>
+            <div><span class="label">Выход</span><span class="val" id="out-w">—</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="card stat"><span class="label">Сеть</span><span class="val" id="st-grid">—</span><span class="muted" id="st-grid-sub">&nbsp;</span></div>
+      <div class="card stat"><span class="label">Выходы</span><span class="val" id="st-out">—</span><span class="muted" id="st-out-sub">&nbsp;</span></div>
+      <div class="card stat"><span class="label">Температура</span><span class="val" id="st-temp">—</span><span class="muted" id="st-temp-sub">&nbsp;</span></div>
+      <div class="card stat"><span class="label">Ячейки</span><span class="val" id="st-cells">—</span><span class="muted" id="st-cells-sub">&nbsp;</span></div>
+    </div>
+    <div class="card chart-card">
+      <div class="card-head">
+        <div><h3>Заряд и мощность</h3><div class="legend">
+          <span><i style="background:var(--green)"></i>Заряд</span><span><i style="background:var(--amber)"></i>Вход</span>
+          <span><i style="background:var(--blue)"></i>Выход</span><span><i class="band"></i>Без света</span></div></div>
+        <div class="seg" id="ov-range">
+          <button data-h="1">1 ч</button><button data-h="6">6 ч</button><button data-h="24" class="on">24 ч</button><button data-h="168">7 дн</button>
+        </div>
+      </div>
+      <div class="chart" id="ov-chart"></div>
+    </div>
+  </section>
+
+  <!-- ОТКЛЮЧЕНИЯ -->
+  <section id="tab-outages" class="tab">
+    <header><h1>Отключения света</h1><p class="sub">Когда станция работала от батареи</p></header>
+    <div class="grid four" id="out-stats"></div>
+    <div class="card" id="sched-card">
+      <div class="card-head">
+        <div><h3>График отключений</h3><div class="muted small" id="sched-sub"></div></div>
+        <div class="actions"><span class="small muted" id="sched-status"></span>
+          <button class="btn" id="sched-pick"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>Загрузить картинку</button>
+          <input type="file" id="sched-file" accept="image/*" hidden></div>
+      </div>
+      <div class="timeline" id="sched-days"></div>
+      <div class="ask" id="sched-ask" hidden><span>На картинке не видно даты. На какой день этот график?</span>
+        <button class="btn" data-day="today">На сегодня</button><button class="btn" data-day="tomorrow">На завтра</button></div>
+      <p class="muted small path">Картинку можно выбрать, перетащить сюда или вставить (Ctrl+V). Ещё проще — переслать её своему боту в Telegram.</p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>По дням</h3><div class="muted small" id="out-range"></div></div>
+      <div class="timeline" id="out-timeline"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Журнал</h3>
+        <button class="btn ghost" id="out-folder"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Открыть папку</button>
+      </div>
+      <div class="table-wrap"><table class="table" id="out-table"></table></div>
+      <p class="muted small path" id="out-path"></p>
+    </div>
+  </section>
+
+  <!-- ПОТРЕБЛЕНИЕ -->
+  <section id="tab-usage" class="tab">
+    <header><h1>Потребление</h1><p class="sub">Сколько энергии ушло через станцию</p></header>
+    <div class="grid four" id="use-stats"></div>
+    <div class="card">
+      <div class="card-head">
+        <div><h3>По дням</h3><div class="legend">
+          <span><i style="background:var(--blue)"></i>От сети</span><span><i style="background:var(--amber)"></i>От батареи (без света)</span></div></div>
+        <div class="muted small">Нажми на день — покажу по часам</div>
+      </div>
+      <div class="chart bars" id="use-days"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3 id="use-day-title">По часам</h3><div class="muted small" id="use-day-sub"></div></div>
+      <div class="chart bars" id="use-hours"></div>
+    </div>
+  </section>
+
+  <!-- БАТАРЕЯ -->
+  <section id="tab-battery" class="tab">
+    <header><h1>Батарея</h1><p class="sub">Ёмкость, ячейки и температура</p></header>
+    <div class="grid four" id="bat-stats"></div>
+    <div class="card">
+      <div class="card-head"><div><h3>Ячейки</h3><div class="muted small" id="bat-cells-sub"></div></div></div>
+      <div class="chart cells" id="bat-cells"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Замеры ёмкости</h3>
+        <div class="muted small">Каждое отключение, где ушло не меньше 5 % заряда, — это замер: сколько энергии батарея отдала на 1 %</div></div></div>
+      <div class="table-wrap"><table class="table" id="bat-table"></table></div>
+    </div>
+  </section>
+
+  <!-- НАСТРОЙКИ -->
+  <section id="tab-settings" class="tab">
+    <header><h1>Настройки</h1><p class="sub">Сохраняются сразу</p></header>
+    <div class="card set">
+      <h3>Уведомления</h3>
+      <label class="row"><div><b>Свет пропал / свет дали</b><span>Окошко справа внизу, фокус не забирает</span></div>
+        <input type="checkbox" class="switch" data-k="notify"></label>
+      <label class="row"><div><b>Тихий звук</b><span>Вместе с уведомлением</span></div>
+        <input type="checkbox" class="switch" data-k="sound"></label>
+      <div class="row"><div><b>Предупредить о разряде</b><span>Когда света нет и заряд опустился до</span></div>
+        <div class="stepper" data-k="low_warn" data-min="0" data-max="100" data-step="5" data-unit="%"></div></div>
+      <label class="row"><div><b>Тревоги станции</b><span>Перегрузка, перегрев, ошибки станции, разброс ячеек</span></div>
+        <input type="checkbox" class="switch" data-k="alerts"></label>
+      <div class="row"><div><b>Нагрузка близка к пределу</b><span>Предупредить, когда выход держится выше (от 3000 W)</span></div>
+        <div class="stepper" data-k="alert_load" data-min="50" data-max="100" data-step="5" data-unit="%"></div></div>
+      <div class="row"><div><b>Батарея горячая</b><span>Предупредить, когда батарея нагрелась до</span></div>
+        <div class="stepper" data-k="alert_temp" data-min="35" data-max="60" data-step="1" data-unit="°C"></div></div>
+      <div class="row"><div><b>Пример уведомления</b><span>Покажу, как оно выглядит</span></div>
+        <button class="btn" id="demo">Показать</button></div>
+    </div>
+    <div class="card set">
+      <h3>Защита ПК</h3>
+      <label class="row"><div><b>Гибернация при разряде</b><span>Всё открытое сохранится, ПК выключится до полной разрядки станции</span></div>
+        <input type="checkbox" class="switch" data-k="hibernate"></label>
+      <div class="row"><div><b>Порог заряда</b><span>Без света и заряд не выше</span></div>
+        <div class="stepper" data-k="hibernate_at" data-min="1" data-max="100" data-step="1" data-unit="%"></div></div>
+      <div class="row"><div><b>Время на «Отмена»</b><span>Сколько ждать перед гибернацией</span></div>
+        <div class="stepper" data-k="hibernate_delay" data-min="10" data-max="600" data-step="10" data-unit="с"></div></div>
+    </div>
+    <div class="card set">
+      <h3>График отключений</h3>
+      <div class="row"><div><b>Моя группа</b><span>Номер очереди из графика облэнерго</span></div>
+        <select class="select" data-k="group" id="set-group"></select></div>
+      <div class="row"><div><b>Предупредить заранее</b><span>За сколько минут до отключения по графику (0 — не предупреждать)</span></div>
+        <div class="stepper" data-k="sched_warn" data-min="0" data-max="120" data-step="5" data-unit="мин"></div></div>
+    </div>
+    <div class="card set">
+      <h3>Пока нет света</h3>
+      <p class="muted small note-p">Когда свет пропадает, ПК сам начинает экономить — станции хватит на дольше. Когда свет дают, всё возвращается.</p>
+      <label class="row"><div><b>Экономный режим питания Windows</b><span id="act-power-sub">Наилучшая энергоэффективность</span></div>
+        <input type="checkbox" class="switch" data-k="act_power_saver"></label>
+      <div class="row"><div><b>Убавить яркость монитора</b><span id="act-bright-sub">До какой яркости (0 — не трогать)</span></div>
+        <div class="stepper" data-k="act_brightness" data-min="0" data-max="100" data-step="10" data-unit="%"></div></div>
+      <div class="field wide"><span>Закрыть программы</span><input type="text" data-k="act_close" placeholder="например: steam.exe, obs64.exe"></div>
+      <div class="field wide"><span>Команда «свет пропал»</span><input type="text" data-k="act_cmd_off" placeholder="необязательно"></div>
+      <div class="field wide"><span>Команда «свет дали»</span><input type="text" data-k="act_cmd_on" placeholder="необязательно"></div>
+    </div>
+    <div class="card set">
+      <h3>Деньги</h3>
+      <div class="field wide"><span>Тариф, грн за кВт·ч</span><input type="text" data-k="tariff" data-num="1" placeholder="4,32" style="max-width:140px"></div>
+    </div>
+    <div class="card set">
+      <h3>Telegram</h3>
+      <label class="row"><div><b>Дублировать в Telegram</b><span>Те же уведомления придут на телефон</span></div>
+        <input type="checkbox" class="switch" data-k="tg"></label>
+      <ol class="steps">
+        <li>Создай бота у <b>@BotFather</b> (или возьми своего) и скопируй токен.</li>
+        <li>Напиши своему боту <b>/start</b>.</li>
+        <li>Вставь токен и нажми «Найти мой чат», потом «Проверка».</li>
+      </ol>
+      <div class="field"><span>Токен бота</span><input type="password" data-k="tg_token" placeholder="123456:ABC…" autocomplete="off"></div>
+      <div class="field"><span>ID чата</span><input type="text" data-k="tg_chat" placeholder="заполнится сам"></div>
+      <label class="row"><div><b>Отвечать на команды</b><span>/status, /today, /schedule — и принимать картинки графика</span></div>
+        <input type="checkbox" class="switch" data-k="tg_commands"></label>
+      <label class="row"><div><b>Сводка за день</b><span>Вечером: сколько не было света и сколько потрачено</span></div>
+        <input type="checkbox" class="switch" data-k="tg_daily"></label>
+      <div class="row"><div><b>Во сколько присылать сводку</b><span>Час по местному времени</span></div>
+        <div class="stepper" data-k="tg_daily_hour" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
+      <div class="actions"><button class="btn" id="tg-find">Найти мой чат</button><button class="btn" id="tg-test">Проверка</button>
+        <span class="muted small" id="tg-status"></span></div>
+    </div>
+    <div class="card set">
+      <h3>Полоска</h3>
+      <div class="row"><div><b>Сдвиг полоски влево</b><span>Если она закрывает значки на панели задач</span></div>
+        <div class="stepper" data-k="offset_x" data-min="0" data-max="2000" data-step="20" data-unit="px"></div></div>
+    </div>
+    <div class="card set" id="upd-card">
+      <h3>Обновление</h3>
+      <div class="row"><div><b id="upd-title">Версия</b><span id="upd-status">&nbsp;</span></div>
+        <div class="actions"><button class="btn" id="upd-check" hidden>Проверить</button><button class="btn" id="upd-file">Обновить из файла…</button></div></div>
+    </div>
+  </section>
+</main>
+<div class="tip" id="tip"></div>
+<div class="toast" id="saved">Сохранено</div>
+<script src="app.js"></script>
+</body>
+</html>
