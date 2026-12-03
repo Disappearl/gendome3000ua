@@ -966,6 +966,30 @@ def tooltip_content(regs: dict, r: Reading, updated_at: float, ui):
     return "Станция Gendome", r.soc, state, color, rows
 
 
+def refresh_shortcut_icons() -> None:
+    """Один раз: поставить свой значок ярлыкам «Станция Gendome» (на рабочем столе и в автозагрузке).
+
+    Нужно тем, кто обновился: их ярлыки созданы старым установщиком со значком из Windows.
+    """
+    icon, mark = ROOT / "gendome" / "icon.ico", ROOT / "data" / "icon.done"
+    try:
+        if not icon.is_file() or mark.exists():
+            return
+        import base64
+        ps = ("$sh = New-Object -ComObject WScript.Shell; "
+              "foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Startup'))) { "
+              "$p = Join-Path $d 'Станция Gendome.lnk'; if (Test-Path -LiteralPath $p) { $l = $sh.CreateShortcut($p); "
+              f"if ($l.Arguments -like '*gendome_bar.pyw*') {{ $l.IconLocation = '{icon},0'; $l.Save() }} }} }}")
+        code = base64.b64encode(ps.encode("utf-16-le")).decode()
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", code],
+                           capture_output=True, timeout=30, creationflags=0x08000000)
+        if r.returncode == 0:
+            mark.write_text("1", encoding="utf-8")
+            logging.info("shortcut icons updated")
+    except Exception:  # noqa: BLE001 — значок ярлыка не важнее запуска
+        logging.exception("shortcut icons")
+
+
 def main() -> None:
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -997,6 +1021,7 @@ def main() -> None:
     handler = logging.handlers.RotatingFileHandler(LOG, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=[handler])
     logging.info("start%s", " (after explorer restart)" if restarted else "")
+    threading.Thread(target=refresh_shortcut_icons, daemon=True).start()
     ble = BleThread()
     ble.start()
     Bar(ble, lock=lock).run()

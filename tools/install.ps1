@@ -137,7 +137,7 @@ try {
             $lnk.TargetPath = $pyw
             $lnk.Arguments = '"' + $script + '"'
             $lnk.WorkingDirectory = $root
-            $lnk.IconLocation = "$env:SystemRoot\System32\shell32.dll,302"
+            $lnk.IconLocation = ((Join-Path $root 'gendome\icon.ico') + ',0')
             $lnk.Description = 'Заряд и мощность станции Gendome на панели задач'
             $lnk.Save()
         }

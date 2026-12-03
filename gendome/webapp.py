@@ -357,12 +357,36 @@ def find_window(pid: int | None = None) -> int:
         return h
 
 
+ICON = Path(__file__).resolve().parent / "icon.ico"
+
+
+def _set_icon(h: int) -> None:
+    """Свой значок у окна и на панели задач (иначе там значок Python)."""
+    if not ICON.is_file():
+        return
+    user = ctypes.WinDLL("user32", use_last_error=True)        # свой экземпляр: чужие argtypes не трогаем
+    user.LoadImageW.restype = ctypes.c_void_p
+    user.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_uint]
+    user.SendMessageW.restype = ctypes.c_void_p
+    user.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    user.GetSystemMetrics.argtypes = [ctypes.c_int]
+    for which, cx in ((1, max(32, user.GetSystemMetrics(11))), (0, max(16, user.GetSystemMetrics(49)))):
+        icon = user.LoadImageW(None, str(ICON), 1, cx, cx, 0x10)   # IMAGE_ICON, LR_LOADFROMFILE
+        if icon:
+            user.SendMessageW(h, 0x80, which, icon)              # WM_SETICON: 1 — крупный, 0 — мелкий
+
+
 def _dark_titlebar() -> None:
     for _ in range(50):
         h = find_window(os.getpid())
         if h:
             val = ctypes.c_int(1)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(V(h), 20, ctypes.byref(val), 4)
+            try:
+                _set_icon(h)
+            except Exception:  # noqa: BLE001 — значок не стоит того, чтобы ронять окно
+                pass
             return
         time.sleep(0.1)
 
@@ -449,6 +473,10 @@ def run(tab: str = "overview") -> None:
     import webview
 
     tab = tab if tab in TABS else "overview"
+    try:        # свой «паспорт» окна: панель задач не лепит его к Python и берёт значок окна
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p("Gendome.Station"))
+    except Exception:  # noqa: BLE001
+        pass
     api = Api()
     url = (WEB / "index.html").as_uri() + f"#{tab}"
     win = webview.create_window(TITLE, url=url, js_api=api, min_size=MIN_SIZE,

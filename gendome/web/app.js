@@ -197,7 +197,7 @@ function statCard(label, val, sub, cls = "") {
   return `<div class="card stat"><span class="label">${label}</span><span class="val ${cls}">${val}</span><span class="muted">${sub}</span></div>`;
 }
 // Сверка с графиком: насколько вовремя выключают и включают, сколько отключений вне графика (за 14 дней).
-function matchText(items, sched, now, isoDay) {
+function matchText(items, sched, now, isoDay, first) {
   const startD = [], endD = [];
   let outside = 0, counted = 0, missed = 0, planned = 0;
   const plans = [];                                   // плановые отрезки в секундах, склеенные через полночь
@@ -206,7 +206,7 @@ function matchText(items, sched, now, isoDay) {
   plans.sort((x, y) => x[0] - y[0]);
   const merged = [];
   for (const p of plans) { const l = merged[merged.length - 1]; if (l && p[0] - l[1] <= 60) l[1] = Math.max(l[1], p[1]); else merged.push([...p]); }
-  const since = now - 14 * DAY;
+  const since = Math.max(now - 14 * DAY, first ?? 0);   // до первых наблюдений сверять не с чем
   for (const o of items) {
     if (o.start < since || !sched[isoDay(o.start)]) continue;
     counted++;
@@ -266,7 +266,7 @@ async function loadOutages() {
   $$("#out-timeline .tl-seg, #out-timeline .tl-plan").forEach(s => { s.onmousemove = e => showTip(s.dataset.tip, e.clientX, e.clientY); s.onmouseleave = hideTip; });
   $("#out-range").textContent = "последние 14 дней";
   $("#out-legend").hidden = !hasPlan;
-  $("#out-match").textContent = hasPlan ? matchText(items, sched, now, isoDay) : "";
+  $("#out-match").textContent = hasPlan ? matchText(items, sched, now, isoDay, d.first) : "";
   // таблица
   const rows = [...items].reverse();
   $("#out-table").innerHTML = `<tr><th>Дата</th><th>Время</th><th>Длительность</th><th>Заряд</th><th>От батареи</th><th></th></tr>` +

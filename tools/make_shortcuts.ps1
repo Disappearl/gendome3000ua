@@ -3,7 +3,7 @@
 $root = Split-Path -Parent $PSScriptRoot
 $pyw = Join-Path $root '.venv\Scripts\pythonw.exe'
 $script = Join-Path $root 'gendome_bar.pyw'
-$icon = "$env:SystemRoot\System32\shell32.dll,302"
+$icon = ((Join-Path $root 'gendome\icon.ico') + ',0')
 $sh = New-Object -ComObject WScript.Shell
 foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Startup'))) {
     $lnk = $sh.CreateShortcut((Join-Path $dir 'Станция Gendome.lnk'))
