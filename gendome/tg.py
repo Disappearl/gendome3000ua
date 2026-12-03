@@ -1,4 +1,4 @@
-"""Сообщения в Telegram через своего бота пользователя (только sendMessage и getUpdates)."""
+"""Сообщения в Telegram через своего бота пользователя (sendMessage, sendPhoto, getUpdates, getFile)."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 log = logging.getLogger(__name__)
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -34,17 +35,51 @@ def _error(e: Exception) -> str:
     return str(e)
 
 
-def send(token: str, chat: str, text: str, timeout: float = 15) -> tuple[bool, str]:
+# Кнопки под полем ввода: то же, что команды, только нажимать удобнее.
+BUTTONS = [["🔋 Статус", "📅 График"], ["📊 Сегодня", "📈 Заряд за сутки"], ["🗓 Месяц", "🔌 Включения"]]
+KEYBOARD = json.dumps({"keyboard": BUTTONS, "resize_keyboard": True, "is_persistent": True}, ensure_ascii=False)
+
+
+def send(token: str, chat: str, text: str, timeout: float = 15, *, silent: bool = False,
+         keyboard: bool = False) -> tuple[bool, str]:
     try:
-        r = _call(token, "sendMessage", {"chat_id": str(chat).strip(), "text": text}, timeout)
+        params = {"chat_id": str(chat).strip(), "text": text}
+        if silent:
+            params["disable_notification"] = "true"
+        if keyboard:
+            params["reply_markup"] = KEYBOARD
+        r = _call(token, "sendMessage", params, timeout)
         return bool(r.get("ok")), r.get("description", "")
     except Exception as e:  # noqa: BLE001
         return False, _error(e)
 
 
-def send_async(token: str, chat: str, text: str) -> None:
+def send_photo(token: str, chat: str, png: bytes, caption: str = "", timeout: float = 30) -> tuple[bool, str]:
+    """Картинка (PNG) в чат."""
+    token = token.strip()
+    if not re.fullmatch(r"\d+:[\w-]+", token):
+        return False, "токен бота выглядит неправильно"
+    bound = "----gendome" + uuid.uuid4().hex
+    nl = "\r\n"
+    parts = []
+    for k, v in (("chat_id", str(chat).strip()), ("caption", caption)):
+        if v:
+            parts.append(f'--{bound}{nl}Content-Disposition: form-data; name="{k}"{nl}{nl}{v}{nl}'.encode())
+    parts.append(f'--{bound}{nl}Content-Disposition: form-data; name="photo"; filename="chart.png"{nl}'
+                 f'Content-Type: image/png{nl}{nl}'.encode() + png + f"{nl}--{bound}--{nl}".encode())
+    req = urllib.request.Request(API.format(token=token, method="sendPhoto"), data=b"".join(parts),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={bound}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            r = json.loads(resp.read().decode("utf-8"))
+        return bool(r.get("ok")), r.get("description", "")
+    except Exception as e:  # noqa: BLE001
+        return False, _error(e)
+
+
+def send_async(token: str, chat: str, text: str, silent: bool = False) -> None:
     def run():
-        ok, err = send(token, chat, text)
+        ok, err = send(token, chat, text, silent=silent)
         if not ok:
             log.warning("telegram: %s", err)
     threading.Thread(target=run, daemon=True).start()
@@ -93,7 +128,7 @@ def download(token: str, file_id: str, timeout: float = 20) -> bytes:
 class Poller(threading.Thread):
     """Слушает бота (долгий опрос getUpdates — один запрос раз в ~25 с) и отвечает только своему чату.
 
-    settings() -> (включено, токен, чат); on_text(текст) -> ответ | None; on_photo(байты, подпись) -> ответ | None;
+    settings() -> (включено, токен, чат); on_text(текст) -> ответ | (PNG, подпись) | None; on_photo(байты, подпись) -> ответ | None;
     remember(чат, имя) — кто писал боту последним (для кнопки «Найти мой чат», пока опрос занят этим потоком).
     """
 
@@ -158,7 +193,11 @@ class Poller(threading.Thread):
                 reply = self.on_photo(data, msg.get("caption") or "")
         elif msg.get("text") and age <= COMMAND_AGE:
             reply = self.on_text(msg["text"].strip())
-        if reply:
-            ok, err = send(token, chat, reply)
+        if isinstance(reply, tuple):               # (PNG, подпись) — ответ картинкой
+            ok, err = send_photo(token, chat, reply[0], reply[1])
+            if not ok:
+                log.warning("telegram photo: %s", err)
+        elif reply:
+            ok, err = send(token, chat, reply, keyboard=True)
             if not ok:
                 log.warning("telegram reply: %s", err)

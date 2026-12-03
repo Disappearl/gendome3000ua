@@ -135,7 +135,7 @@ def test_storage(tmp: Path) -> None:
     check("битый файл → пусто", schedule.load() == {"days": {}})
 
     today = dt.date.today()
-    yest, tomo, old = today - dt.timedelta(days=1), today + dt.timedelta(days=1), today - dt.timedelta(days=5)
+    yest, tomo, old = today - dt.timedelta(days=1), today + dt.timedelta(days=1), today - dt.timedelta(days=schedule.KEEP_DAYS + 5)
     seed = {"days": {d.isoformat(): {"groups": {g: [] for g in schedule.GROUPS}, "updated": None,
                                      "source": "seed", "saved": 1} for d in (old, yest)}}
     seed["days"][yest.isoformat()]["groups"]["3.1"] = [[1200, 1440]]

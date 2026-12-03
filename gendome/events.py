@@ -109,6 +109,11 @@ class Settings:
     act_close: str = ""           # без света: какие программы вежливо закрыть (имена через запятую)
     act_cmd_off: str = ""         # своя команда, когда свет пропал
     act_cmd_on: str = ""          # своя команда, когда свет дали
+    sched_source: str = ""        # откуда брать график сам: "" — не брать, иначе ключ из dtek.SOURCES
+    tg_quiet: bool = False        # тихие часы в Telegram: ночью обычные сообщения приходят без звука
+    tg_quiet_from: int = 23
+    tg_quiet_to: int = 7
+    tg_monthly: bool = True       # отчёт за месяц в Telegram первого числа
 
     @classmethod
     def try_load(cls) -> "Settings | None":
@@ -291,6 +296,85 @@ def load_usage(since: float = 0) -> list[dict]:
     return rows
 
 
+LOADS_NAME = "loads.csv"
+LOAD_STEP = 300          # Вт: скачок выхода не меньше этого считается «что-то включили»
+LOAD_WINDOW = 4          # столько посылок подряд (≈12 с) должен держаться новый уровень
+LOAD_MIN_SEC = 20        # короче — не записываем (пусковые броски)
+
+
+class LoadWatch:
+    """Замечает крупные включения: выход вырос на LOAD_STEP и держится; когда упал обратно — пишет строку.
+
+    data/loads.csv: начало, конец, Вт, Вт·ч. Незакрытые включения при перезапуске теряются — это не учёт, а подсказка.
+    """
+
+    def __init__(self):
+        self.win: deque = deque(maxlen=LOAD_WINDOW)
+        self.base: float | None = None
+        self.open: list[dict] = []        # {t, w}
+        self._last = 0.0
+
+    def feed(self, now: float, w: float) -> None:
+        if now - self._last > MAX_GAP:    # перерыв в данных — начинаем заново
+            self.win.clear()
+            self.base, self.open = None, []
+        self._last = now
+        self.win.append(w)
+        if len(self.win) < LOAD_WINDOW:
+            return
+        lo, hi, mean = min(self.win), max(self.win), sum(self.win) / len(self.win)
+        if self.base is None:
+            if hi - lo < 100:
+                self.base = mean
+            return
+        if lo >= self.base + LOAD_STEP:                       # включили
+            self.open.append({"t": now - (LOAD_WINDOW - 1) * 3, "w": round(mean - self.base)})
+            self.open = self.open[-8:]
+            self.base = mean
+        elif hi <= self.base - LOAD_STEP and self.open:       # выключили: закрываем самое похожее по мощности
+            drop = self.base - mean
+            item = min(self.open, key=lambda o: abs(o["w"] - drop))
+            self.open.remove(item)
+            end = now - (LOAD_WINDOW - 1) * 3
+            if end - item["t"] >= LOAD_MIN_SEC:
+                self._write(item["t"], end, item["w"])
+            self.base = mean
+        elif hi - lo < 100:                                   # спокойно — уровень плавно подстраивается
+            self.base = mean
+            if not self.open:
+                return
+            if mean < LOAD_STEP / 2:                          # всё выключено — открытых включений быть не может
+                self.open = []
+
+    @staticmethod
+    def _write(start: float, end: float, w: int) -> None:
+        try:
+            with open(DATA / LOADS_NAME, "a", encoding="utf-8", newline="") as f:
+                csv.writer(f).writerow([round(start), round(end), w, round(w * (end - start) / 3600)])
+        except OSError as e:
+            log.warning("loads.csv: %s", e)
+
+    def current(self) -> list[dict]:
+        return [dict(o) for o in self.open]
+
+
+def load_loads(since: float = 0) -> list[dict]:
+    """Крупные включения: {start, end, w, wh}."""
+    out = []
+    try:
+        with open(DATA / LOADS_NAME, encoding="utf-8", errors="replace", newline="") as f:
+            for r in csv.reader(f):
+                try:
+                    a, b, w, wh = float(r[0]), float(r[1]), int(float(r[2])), int(float(r[3]))
+                except (ValueError, IndexError):
+                    continue
+                if b >= since:
+                    out.append({"start": a, "end": b, "w": w, "wh": wh})
+    except OSError:
+        pass
+    return out
+
+
 def load_history(since: float) -> list[tuple[float, int | None, int | None, int | None, int | None]]:
     """Минутные точки (время, заряд, вход, выход, свет). Битые строки (обрыв питания) пропускаем."""
     rows = []
@@ -358,6 +442,7 @@ class Tracker:
         self._power: deque = deque()      # (время, выход Вт) за последние 15 минут — для прогноза
         self._pending_wh = 0.0            # энергия, ушедшая, пока «света нет» ждало подтверждения
         self._al: dict = {}               # состояние тревог
+        self.loads = LoadWatch()          # крупные включения нагрузки
         self._load_state()
         self._migrate_old_journal()
         self._trim_history()
@@ -498,6 +583,10 @@ class Tracker:
     def _track_power(self, r: Reading, now: float) -> None:
         if r.output_w is not None:
             self._power.append((now, r.output_w))
+            try:
+                self.loads.feed(now, r.output_w)
+            except Exception:  # noqa: BLE001 — учёт включений не должен мешать остальному
+                log.exception("loads")
         while self._power and now - self._power[0][0] > AVG_SEC:
             self._power.popleft()
 

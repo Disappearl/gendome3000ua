@@ -92,6 +92,7 @@
       <div class="card-head">
         <div><h3>График отключений</h3><div class="muted small" id="sched-sub"></div></div>
         <div class="actions"><span class="small muted" id="sched-status"></span>
+          <button class="btn" id="sched-refresh" hidden>Обновить с сайта</button>
           <button class="btn" id="sched-pick"><svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>Загрузить картинку</button>
           <input type="file" id="sched-file" accept="image/*" hidden></div>
       </div>
@@ -103,6 +104,9 @@
     <div class="card">
       <div class="card-head"><h3>По дням</h3><div class="muted small" id="out-range"></div></div>
       <div class="timeline" id="out-timeline"></div>
+      <div class="legend" id="out-legend" hidden><span><i style="background:#f0a038"></i>Света не было</span>
+        <span><i style="background:#e2604c"></i>По графику</span></div>
+      <p class="muted small path" id="out-match"></p>
     </div>
     <div class="card">
       <div class="card-head"><h3>Журнал</h3>
@@ -125,12 +129,19 @@
       </div>
       <div class="chart bars" id="use-days"></div>
     </div>
+    <div class="grid four" id="use-extra"></div>
     <div class="card">
       <div class="card-head"><h3 id="use-day-title">По часам</h3><div class="muted small" id="use-day-sub"></div></div>
       <div class="chart bars" id="use-hours"></div>
     </div>
+    <div class="card">
+      <div class="card-head"><div><h3 id="use-loads-title">Крупные включения</h3>
+        <div class="muted small" id="use-loads-sub"></div></div></div>
+      <div class="table-wrap"><table class="table" id="use-loads"></table></div>
+    </div>
   </section>
 
+  <!-- (включения — внутри «Потребления») -->
   <!-- БАТАРЕЯ -->
   <section id="tab-battery" class="tab">
     <header><h1>Батарея</h1><p class="sub">Ёмкость, ячейки и температура</p></header>
@@ -179,6 +190,8 @@
       <h3>График отключений</h3>
       <div class="row"><div><b>Моя группа</b><span>Номер очереди из графика облэнерго</span></div>
         <select class="select" data-k="group" id="set-group"></select></div>
+      <div class="row"><div><b>Брать график с сайта</b><span>Раз в полчаса; об изменениях придёт уведомление. Адрес дома не нужен и никуда не отправляется</span></div>
+        <select class="select" id="set-source"></select></div>
       <div class="row"><div><b>Предупредить заранее</b><span>За сколько минут до отключения по графику (0 — не предупреждать)</span></div>
         <div class="stepper" data-k="sched_warn" data-min="0" data-max="120" data-step="5" data-unit="мин"></div></div>
     </div>
@@ -214,6 +227,14 @@
         <input type="checkbox" class="switch" data-k="tg_daily"></label>
       <div class="row"><div><b>Во сколько присылать сводку</b><span>Час по местному времени</span></div>
         <div class="stepper" data-k="tg_daily_hour" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
+      <label class="row"><div><b>Отчёт за месяц</b><span>Первого числа: часы без света, кВт·ч, гривны, ёмкость батареи</span></div>
+        <input type="checkbox" class="switch" data-k="tg_monthly"></label>
+      <label class="row"><div><b>Тихие часы</b><span>В это время обычные сообщения приходят без звука; разряд и тревоги — со звуком</span></div>
+        <input type="checkbox" class="switch" data-k="tg_quiet"></label>
+      <div class="row"><div><b>Тихо с</b><span>Час начала</span></div>
+        <div class="stepper" data-k="tg_quiet_from" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
+      <div class="row"><div><b>Тихо до</b><span>Час окончания</span></div>
+        <div class="stepper" data-k="tg_quiet_to" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
       <div class="actions"><button class="btn" id="tg-find">Найти мой чат</button><button class="btn" id="tg-test">Проверка</button>
         <span class="muted small" id="tg-status"></span></div>
     </div>

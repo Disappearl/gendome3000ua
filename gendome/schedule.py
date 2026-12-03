@@ -41,6 +41,7 @@ EMPTY_MAX = 0.012                 # тёмных + жёлтых не больш�
 ICON_MIN = 0.035                  # тёмных + жёлтых не меньше — в клетке якорь (между порогами — не разобрать)
 YELLOW_MIN = 0.2                  # доля жёлтого в якоре: больше — «полчаса»
 OCR_TIMEOUT = 6.0
+KEEP_DAYS = 40                    # столько дней хранится прошлый график
 
 MONTHS = {
     1: ("января", "январь", "січня", "січень"), 2: ("февраля", "февраль", "лютого", "лютий"),
@@ -373,10 +374,10 @@ def load() -> dict:
 
 
 def save_day(date: str, groups: dict, updated: str | None, source: str) -> None:
-    """Сохранить график на день (заменяет прежний на эту дату); дни старше вчерашнего убираются."""
+    """Сохранить график на день (заменяет прежний на эту дату); дни старше KEEP_DAYS убираются (прошлые нужны для сверки с фактом)."""
     day = dt.date.fromisoformat(date).isoformat()  # ValueError — если дата не дата
     data = load()
-    keep = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+    keep = (dt.date.today() - dt.timedelta(days=KEEP_DAYS)).isoformat()
     days = {k: v for k, v in data["days"].items() if k >= keep}
     days[day] = {"groups": {g: _merge(groups.get(g) or []) for g in GROUPS},
                  "updated": updated, "source": source, "saved": int(time.time())}

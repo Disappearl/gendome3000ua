@@ -214,6 +214,11 @@ class Bar:
         self.sched_mtime = -1.0
         self._sched_warned = None
         self._tg_pending = None           # разобранный график, для которого ждём «сегодня или завтра»
+        self._sched_snap = None           # (группа, {дата: отрезки}) — чтобы заметить, что график изменился
+        self._margin_state = None         # что уже сказали про «хватит ли до включения» в этом отключении
+        self._margin_since = None
+        self._fetch_busy = False
+        self._fetch_next = time.time() + 20   # когда в следующий раз заглянуть на сайт за графиком
         self._last_chat = None
         self.poller = None
         try:
@@ -397,9 +402,12 @@ class Bar:
                 self.draw(r)
                 self.dump_regs(r)
                 self.schedule_warning(r)
+                self.margin_warning(r)
                 self.daily_summary()
+                self.monthly_summary()
                 if self.hovering:
                     self.show_tooltip(r)
+                self.schedule_fetch()
         except Exception:  # noqa: BLE001 — одна ошибка не должна навсегда остановить обновление
             logging.exception("tick")
         finally:
@@ -435,6 +443,8 @@ class Bar:
                 if r.grid is False:
                     cur = self.sched.current_off(group, now, self.sched_data)
                     r.back_at = cur[1] if cur else None
+                    if r.back_at and r.left_min is not None:
+                        r.margin_min = round(r.left_min - (r.back_at - now).total_seconds() / 60)
                 else:
                     r.next_off = self.sched.next_off(group, now, self.sched_data)
             except Exception:  # noqa: BLE001
@@ -444,16 +454,142 @@ class Bar:
     def current(self) -> Reading:
         return self.enrich(self.ble.reading())
 
+    def quiet_now(self) -> bool:
+        """Идут ли «тихие часы» Telegram."""
+        s = self.settings
+        if not s.tg_quiet:
+            return False
+        a, b, h = int(s.tg_quiet_from) % 24, int(s.tg_quiet_to) % 24, dt.datetime.now().hour
+        return a <= h < b if a < b else (h >= a or h < b) if a != b else False
+
     def notify(self, title: str, text: str, accent, icon: str, tg_icon: str, seconds: float | None = 15,
-               warn: bool = True) -> None:
-        """Всплывашка + звук + Telegram — по настройкам."""
+               warn: bool = True, important: bool = False) -> None:
+        """Всплывашка + звук + Telegram — по настройкам. В тихие часы в Telegram со звуком идёт только важное."""
         s = self.settings
         if s.notify:
             self.toasts.show(title, text, accent, icon, seconds=seconds)
             if s.sound:
                 self.ui.beep(warn)
         if s.tg and s.tg_token and s.tg_chat:
-            tg.send_async(s.tg_token, s.tg_chat, f"{tg_icon} {title}\n{text}")
+            tg.send_async(s.tg_token, s.tg_chat, f"{tg_icon} {title}\n{text}",
+                          silent=not important and self.quiet_now())
+
+    # --- график с сайта и его изменения ---
+    def schedule_fetch(self) -> None:
+        """Раз в полчаса забрать график с сайта (в отдельном потоке; файл графика перечитается сам)."""
+        src = self.settings.sched_source
+        if not src or not self.sched or self._fetch_busy or time.time() < self._fetch_next:
+            return
+        self._fetch_busy = True
+
+        def work():
+            period = 600
+            try:
+                from gendome import dtek
+                res = dtek.update(src, force=True)
+                if res["ok"]:
+                    period = dtek.PERIOD
+                    if res["days"]:
+                        logging.info("schedule from site: %s (updated %s)", ", ".join(res["days"]), res["updated"])
+                else:
+                    logging.warning("schedule from site: %s", res["error"])
+            except Exception:  # noqa: BLE001
+                logging.exception("schedule fetch")
+            finally:
+                self._fetch_next = time.time() + period
+                self._fetch_busy = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def schedule_snapshot(self) -> tuple:
+        group, today = self.settings.group, dt.date.today()
+        snap = {}
+        if group and self.sched:
+            for day in (today, today + dt.timedelta(days=1)):
+                snap[day.isoformat()] = self.sched.intervals(group, day, self.sched_data)
+        return group, snap
+
+    def schedule_changed(self) -> None:
+        """График перечитан: если для своей группы на сегодня или завтра он стал другим — сказать об этом."""
+        old, new = self._sched_snap, self.schedule_snapshot()
+        self._sched_snap = new
+        if old is None or old[0] != new[0] or not new[0]:
+            return
+        today = dt.date.today()
+        for date, iv in new[1].items():
+            if iv is None or date not in old[1] and (self.sched_data["days"].get(date) or {}).get("source") != "dtek":
+                continue
+            was = old[1].get(date)
+            if date == today.isoformat():             # сегодня важно только то, что ещё впереди
+                nm = dt.datetime.now().hour * 60 + dt.datetime.now().minute
+                iv = [x for x in iv if x[1] > nm]
+                was = [x for x in was if x[1] > nm] if was is not None else None
+                if not iv and not was:
+                    continue
+            if iv == was:
+                continue
+            if (self.sched_data["days"].get(date) or {}).get("source") != "dtek":
+                continue                              # загрузил сам (окно, бот) — ему уже ответили
+            name = report.day_name(dt.date.fromisoformat(date), today)
+            text = f"{name.capitalize()}, группа {new[0]}: {self.sched.fmt_intervals(iv)}"
+            if was is not None:
+                text += f"\nБыло: {self.sched.fmt_intervals(was)}"
+            logging.info("schedule changed: %s", text.replace("\n", " | "))
+            self.notify("График изменился" if was is not None else "Появился график отключений", text,
+                        self.ui.AMBER, "bolt", "📅", warn=False)
+
+    def margin_warning(self, r: Reading) -> None:
+        """Без света: один раз сказать, если заряда перестало хватать до включения по графику (и если снова хватает)."""
+        if r.grid is not False or r.margin_min is None:
+            if r.grid is not False:
+                self._margin_state = self._margin_since = None
+            return
+        want = "short" if r.margin_min < 0 else "ok" if r.margin_min >= 20 else self._margin_state
+        if want == self._margin_state or want is None:
+            self._margin_since = None
+            return
+        now = time.time()
+        if self._margin_since is None:
+            self._margin_since = now
+        if now - self._margin_since < 180:            # держится три минуты — не разовый скачок нагрузки
+            return
+        first, self._margin_state, self._margin_since = self._margin_state is None, want, None
+        if want == "short":
+            end = dt.datetime.now() + dt.timedelta(minutes=r.left_min or 0)
+            self.notify("Заряда не хватит до включения",
+                        f"Свет по графику дадут в {r.back_at:%H:%M}, а заряда ({r.soc} %) хватит до {end:%H:%M} "
+                        f"при нагрузке {r.avg_w} W. Отключи лишнее.", self.ui.RED, "battery", "⚠️", seconds=None,
+                        important=True)
+        elif not first:
+            self.notify("Заряда снова хватает", f"До включения в {r.back_at:%H:%M} хватит, запас "
+                        f"{report.fmt_minutes(r.margin_min)}.", self.ui.GREEN, "battery", "✅", warn=False)
+
+    def monthly_summary(self) -> None:
+        """Отчёт за прошлый месяц в Telegram — первого числа (или позже, если ПК был выключен), после 10 утра."""
+        s = self.settings
+        if not (s.tg and s.tg_monthly and s.tg_token and s.tg_chat):
+            return
+        now = dt.datetime.now()
+        if now.hour < 10:
+            return
+        prev = (now.date().replace(day=1) - dt.timedelta(days=1))
+        key = f"{prev.year}-{prev.month:02d}"
+        mark = ROOT / "data" / "monthly_sent.txt"
+        try:
+            seen = mark.read_text(encoding="utf-8").strip()
+        except OSError:
+            seen = None
+        if seen == key:
+            return
+        try:
+            mark.write_text(key, encoding="utf-8")
+        except OSError:
+            return
+        if seen is None:                              # первый запуск — прошлый месяц программа не видела
+            return
+        tg.send_async(s.tg_token, s.tg_chat, "🗓 Отчёт за месяц\n" + report.month_text(prev.year, prev.month,
+                                                                                         float(s.tariff)),
+                      silent=self.quiet_now())
 
     def schedule_warning(self, r: Reading) -> None:
         """«Через полчаса отключат по графику» — один раз на каждое отключение."""
@@ -505,13 +641,24 @@ class Bar:
             except OSError:
                 pass
 
-    def tg_text(self, text: str) -> str | None:
+    def tg_text(self, text: str):
         cmd = text.lower().split("@")[0].strip()
         s = self.settings
         if self._tg_pending and cmd in ("сегодня", "завтра"):
             res, self._tg_pending = self._tg_pending, None
             day = dt.date.today() + dt.timedelta(days=cmd == "завтра")
             return self.save_schedule(res, day.isoformat())
+        cmd = cmd.lstrip("🔋📅📊📈🗓🔌 ").strip()
+        if cmd in ("/start", "/help", "помощь"):
+            return "Привет! Я слежу за станцией. " + report.HELP
+        if cmd in ("/graph", "заряд за сутки", "график заряда"):
+            png = report.graph_png(24)
+            return (png, "") if png else "Пока нет точек для графика — они копятся раз в минуту."
+        if cmd in ("/month", "месяц"):
+            today = dt.date.today()
+            return report.month_text(today.year, today.month, float(s.tariff), partial=True)
+        if cmd in ("/loads", "включения"):
+            return report.loads_text(dt.date.today(), self.tracker.loads.current() if self.tracker else None)
         if cmd in ("/status", "статус", "/s"):
             r = self.current()
             o = self.tracker.outage if self.tracker else None
@@ -571,6 +718,7 @@ class Bar:
             if m != self.sched_mtime:
                 self.sched_mtime = m
                 self.sched_data = self.sched.load()
+                self.schedule_changed()
         if (ROOT / "data" / "restart.txt").exists():     # окно станции поставило обновление
             try:
                 (ROOT / "data" / "restart.txt").unlink()
@@ -603,6 +751,10 @@ class Bar:
                                              self.sched_data)
                 if cur:
                     text += f". По графику свет дадут около {cur[1]:%H:%M}"
+                    left = self.tracker.left_minutes(e.soc) if self.tracker else None
+                    if left is not None:
+                        m = round(left - (cur[1] - dt.datetime.now()).total_seconds() / 60)
+                        text += ". " + report.margin_text(m)
             except Exception:  # noqa: BLE001
                 logging.exception("schedule")
         ui = self.ui
@@ -610,7 +762,7 @@ class Bar:
         icon = {"low": "battery", "alert": "info"}.get(e.kind, "bolt")
         mark = {"grid_off": "🔌❌", "grid_on": "🔌✅", "low": "🪫", "alert": "⚠️"}.get(e.kind, "")
         self.notify(title, text, accent, icon, mark, seconds=None if e.kind in ("low", "alert") else 15,
-                    warn=e.kind != "grid_on")
+                    warn=e.kind != "grid_on", important=e.kind in ("low", "alert", "hibernate"))
         if e.kind in ("grid_off", "grid_on"):
             self.run_actions(e.kind == "grid_off")
 
@@ -707,6 +859,7 @@ class Bar:
             if r is not None and self.tracker:
                 extra = {"left_min": r.left_min, "avg_w": r.avg_w, "whpp": round(self.tracker.whpp, 2),
                          "whpp_n": self.tracker.whpp_n,
+                         "margin_min": r.margin_min, "loads": self.tracker.loads.current(),
                          "next_off": r.next_off.timestamp() if r.next_off else None,
                          "back_at": r.back_at.timestamp() if r.back_at else None}
             try:

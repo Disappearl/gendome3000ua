@@ -60,6 +60,7 @@ def live_snapshot() -> dict:
         "cells": [g(k) for k in range(64, 80)] if len(mv) == 16 else [],
         "left_min": extra.get("left_min"), "avg_w": extra.get("avg_w"),
         "next_off": extra.get("next_off"), "back_at": extra.get("back_at"),
+        "margin_min": extra.get("margin_min"), "loads": extra.get("loads") or [],
     }
 
 
@@ -98,12 +99,31 @@ class Api:
         return {"now": now, "since": since, "rows": rows, "outages": outs}
 
     def outages(self):
-        return {"now": time.time(), "folder": str(ev.LOCAL), "items": ev.load_outages(0), "first": first_data()}
+        return {"now": time.time(), "folder": str(ev.LOCAL), "items": ev.load_outages(0), "first": first_data(),
+                "sched": self._sched_history()}
+
+    @staticmethod
+    def _sched_history() -> dict:
+        """График своей группы по прошлым дням: {"ГГГГ-ММ-ДД": [[с, по], …]} — для сверки с фактом."""
+        try:
+            from . import schedule
+            group = ev.Settings.load().group
+            if not group:
+                return {}
+            out = {}
+            for day, info in schedule.load()["days"].items():
+                iv = (info.get("groups") or {}).get(group)
+                if isinstance(iv, list):
+                    out[day] = iv
+            return out
+        except Exception:  # noqa: BLE001
+            return {}
 
     def usage(self, days=31):
         now = time.time()
         rows = ev.load_usage(now - float(days) * 86400)
-        return {"now": now, "hours": rows, "folder": str(ev.LOCAL)}
+        return {"now": now, "hours": rows, "folder": str(ev.LOCAL), "loads": ev.load_loads(now - float(days) * 86400),
+                "load_step": ev.LOAD_STEP}
 
     def settings_get(self):
         from dataclasses import asdict
@@ -157,7 +177,24 @@ class Api:
             days.append({"date": day.isoformat(), "label": day_name(day, today).capitalize(),
                          "known": bool(info), "intervals": iv, "updated": info.get("updated"),
                          "text": schedule.fmt_intervals(iv) if iv is not None else ""})
-        return {"available": True, "group": group, "groups": schedule.GROUPS, "days": days, "now": time.time()}
+        try:
+            from . import dtek
+            sources = [[k, v[0]] for k, v in dtek.SOURCES.items()]
+        except Exception:  # noqa: BLE001
+            sources = []
+        return {"available": True, "group": group, "groups": schedule.GROUPS, "days": days, "now": time.time(),
+                "sources": sources, "source": ev.Settings.load().sched_source}
+
+    def schedule_refresh(self):
+        """Забрать график с сайта сейчас (не чаще раза в пару минут)."""
+        try:
+            from . import dtek
+            src = ev.Settings.load().sched_source
+            if not src:
+                return {"ok": False, "error": "в настройках не выбрано, откуда брать график"}
+            return dtek.update(src)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": f"не получилось ({type(e).__name__})"}
 
     def schedule_upload(self, data_url, day=None):
         """Картинка графика из окна (data:image/...;base64,...). day: None | 'today' | 'tomorrow'."""

@@ -34,6 +34,7 @@ class Reading:
     avg_w: int | None = None     # средняя нагрузка за 15 минут
     next_off: dt.datetime | None = None   # по графику: когда отключат
     back_at: dt.datetime | None = None    # по графику: когда дадут (идёт отключение по графику)
+    margin_min: int | None = None  # без света: запас (+) или нехватка (−) минут до включения по графику
 
 
 def watts(raw: int | None) -> int | None:
@@ -119,6 +120,9 @@ def details(regs: dict[int, int], r: Reading, updated_at: float) -> list[tuple[s
             out.append(("Хватит", f"{until_text(m)} ({fmt_minutes(m)}{load})" if m < 20 * 60 else fmt_minutes(m) + load))
         if r.back_at:
             out.append(("По графику", f"свет дадут — {clock_text(r.back_at)}"))
+        if r.margin_min is not None:
+            out.append(("До включения", f"хватит, запас {fmt_minutes(r.margin_min)}" if r.margin_min > 0
+                        else "хватит впритык" if r.margin_min == 0 else f"не хватит {fmt_minutes(-r.margin_min)}"))
     else:
         if r.charging and r.minutes:
             out.append(("До 100 %", fmt_minutes(r.minutes)))

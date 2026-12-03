@@ -72,10 +72,14 @@ async function refreshLive() {
     const m = d.left_min || d.minutes;
     $("#state-title").textContent = "Работает от батареи";
     $("#state-sub").textContent = (m ? `Хватит примерно до ${hm(Date.now() / 1000 + m * 60)} (${fmtMin(m)})` : "Время работы считается…") +
-      (d.back_at ? ` · по графику свет дадут около ${hm(d.back_at)}` : "");
+      (d.back_at ? ` · по графику свет дадут около ${hm(d.back_at)}` : "") +
+      (d.margin_min == null ? "" : d.margin_min >= 0 ? ` · до включения хватит, запас ${fmtMin(d.margin_min) === "—" ? "впритык" : fmtMin(d.margin_min)}`
+        : ` · до включения НЕ хватит ${fmtMin(-d.margin_min)}`);
+    $("#state-sub").classList.toggle("red", d.margin_min != null && d.margin_min < 0);
   } else {
     const extra = (d.next_off ? `По графику отключат в ${hm(d.next_off)}${dayStart(d.next_off) > dayStart(Date.now() / 1000) ? " завтра" : ""}` : "") +
       (d.left_min ? `${d.next_off ? " · " : "Если свет пропадёт — "}запаса на ${fmtMin(d.left_min)}` : "");
+    $("#state-sub").classList.remove("red");
     if (d.charging && d.minutes) { $("#state-title").textContent = "Заряжается"; $("#state-sub").textContent = `До 100 % — ${fmtMin(d.minutes)}${extra ? " · " + extra : ""}`; }
     else { $("#state-title").textContent = soc >= 99 ? "Заряжена" : "От сети"; $("#state-sub").textContent = extra || "Нагрузка идёт напрямую от сети"; }
   }
@@ -192,6 +196,37 @@ function clipDur(items, a, b, now) {
 function statCard(label, val, sub, cls = "") {
   return `<div class="card stat"><span class="label">${label}</span><span class="val ${cls}">${val}</span><span class="muted">${sub}</span></div>`;
 }
+// Сверка с графиком: насколько вовремя выключают и включают, сколько отключений вне графика (за 14 дней).
+function matchText(items, sched, now, isoDay) {
+  const startD = [], endD = [];
+  let outside = 0, counted = 0, missed = 0, planned = 0;
+  const plans = [];                                   // плановые отрезки в секундах, склеенные через полночь
+  for (const [day, iv] of Object.entries(sched)) { const [y, m, dd] = day.split("-").map(Number), base = new Date(y, m - 1, dd).getTime() / 1000;
+    for (const [a, b] of iv) plans.push([base + a * 60, base + b * 60]); }
+  plans.sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const p of plans) { const l = merged[merged.length - 1]; if (l && p[0] - l[1] <= 60) l[1] = Math.max(l[1], p[1]); else merged.push([...p]); }
+  const since = now - 14 * DAY;
+  for (const o of items) {
+    if (o.start < since || !sched[isoDay(o.start)]) continue;
+    counted++;
+    const end = o.end ?? now;
+    const p = merged.find(p => Math.min(end, p[1]) - Math.max(o.start, p[0]) > 0);
+    if (!p) { outside++; continue; }
+    p.hit = true;
+    if (Math.abs(o.start - p[0]) <= 2 * HOUR) startD.push((o.start - p[0]) / 60);
+    if (o.end && Math.abs(o.end - p[1]) <= 2 * HOUR) endD.push((o.end - p[1]) / 60);
+  }
+  for (const p of merged) if (p[1] < now && p[0] >= since) { planned++; if (!p.hit) missed++; }
+  if (!counted && !planned) return "Сверка с графиком появится после первых отключений.";
+  const avg = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const say = (a, what) => { if (!a.length) return ""; const v = Math.round(avg(a));
+    return `${what} в среднем ${Math.abs(v) < 2 ? "минута в минуту" : `на ${Math.abs(v)} мин ${v > 0 ? "позже" : "раньше"} графика`}`; };
+  const parts = [say(startD, "выключают"), say(endD, "включают")].filter(Boolean);
+  if (outside) parts.push(`вне графика отключений: ${outside}`);
+  if (missed) parts.push(`по графику должны были отключить, но свет был: ${missed} из ${planned}`);
+  return "Сверка с графиком за 14 дней: " + (parts.join("; ") || "совпадений пока нет") + ".";
+}
 async function loadOutages() {
   loadSchedule();
   const d = await API.outages(), now = d.now, items = d.items;
@@ -208,7 +243,9 @@ async function loadOutages() {
     statCard("Самое долгое", longest ? fmtDur((longest.end ?? now) - longest.start) : "—",
       longest ? `${dm(longest.start)}, ${hm(longest.start)}–${longest.end ? hm(longest.end) : "сейчас"}` : "за 30 дней");
   // таймлайн за 14 дней
-  const days = 14, first = d.first ?? now;
+  const days = 14, first = d.first ?? now, sched = d.sched || {};
+  const isoDay = t => { const x = new Date(t * 1000); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
+  const hasPlan = Array.from({ length: days }, (_, i) => sched[isoDay(dayAdd(today, -i))]).some(Boolean);
   let html = `<div class="tl-axis"><div></div><div><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><div></div></div>`;
   for (let i = 0; i < days; i++) {
     const a = dayAdd(today, -i), b = dayAdd(a, 1), len = b - a;
@@ -216,7 +253,9 @@ async function loadOutages() {
     const nodata = b <= dayStart(first);
     const [, sum] = clipDur(items, a, Math.min(b, now), now);
     const dd = new Date(a * 1000);
-    html += `<div class="tl-row"><div class="tl-day"><b>${i === 0 ? "Сегодня" : i === 1 ? "Вчера" : dm(a)}</b>${i > 1 ? WD[dd.getDay()] : ""}</div><div class="tl-bar ${nodata ? "nodata" : ""}">`;
+    const plan = sched[isoDay(a)] || null;
+    html += `<div class="tl-row"><div class="tl-day"><b>${i === 0 ? "Сегодня" : i === 1 ? "Вчера" : dm(a)}</b>${i > 1 ? WD[dd.getDay()] : ""}</div><div class="tl-bar ${hasPlan ? "tall" : ""} ${nodata ? "nodata" : ""}">`;
+    for (const [p0, p1] of plan || []) html += `<div class="tl-plan" style="left:${p0 / 14.4}%;width:${(p1 - p0) / 14.4}%" data-tip="По графику ${minHM(p0)}–${minHM(p1)}"></div>`;
     for (const o of segs) { const x = Math.max(o.start, a), y = Math.min(o.end ?? now, b);
       html += `<div class="tl-seg ${o.end ? "" : "live"}" style="left:${(x - a) / len * 100}%;width:${(y - x) / len * 100}%"
         data-tip="${hm(o.start)}–${o.end ? hm(o.end) : "сейчас"} · ${fmtDur((o.end ?? now) - o.start)}${o.soc_start != null && o.soc_end != null ? ` · ${o.soc_start} → ${o.soc_end} %` : ""}"></div>`; }
@@ -224,8 +263,10 @@ async function loadOutages() {
     html += `</div><div class="tl-sum ${sum ? "has" : ""}">${nodata ? "нет данных" : sum ? fmtDur(sum) : "—"}</div></div>`;
   }
   $("#out-timeline").innerHTML = html;
-  $$("#out-timeline .tl-seg").forEach(s => { s.onmousemove = e => showTip(s.dataset.tip, e.clientX, e.clientY); s.onmouseleave = hideTip; });
+  $$("#out-timeline .tl-seg, #out-timeline .tl-plan").forEach(s => { s.onmousemove = e => showTip(s.dataset.tip, e.clientX, e.clientY); s.onmouseleave = hideTip; });
   $("#out-range").textContent = "последние 14 дней";
+  $("#out-legend").hidden = !hasPlan;
+  $("#out-match").textContent = hasPlan ? matchText(items, sched, now, isoDay) : "";
   // таблица
   const rows = [...items].reverse();
   $("#out-table").innerHTML = `<tr><th>Дата</th><th>Время</th><th>Длительность</th><th>Заряд</th><th>От батареи</th><th></th></tr>` +
@@ -245,7 +286,10 @@ async function loadSchedule() {
   if (!API.schedule_get) { card.hidden = true; return; }
   const d = await API.schedule_get();
   if (!d.available) { card.hidden = true; return; }
-  $("#sched-sub").textContent = d.group ? `Группа ${d.group}` : "Группа не выбрана — укажи её в настройках";
+  const upd = d.days.map(x => x.updated).filter(Boolean).sort().pop();
+  $("#sched-sub").textContent = (d.group ? `Группа ${d.group}` : "Группа не выбрана — укажи её в настройках") +
+    (d.source ? " · берётся с сайта сам" : "") + (upd ? ` · обновлён ${upd.slice(8, 10)}.${upd.slice(5, 7)} в ${upd.slice(11)}` : "");
+  $("#sched-refresh").hidden = !d.source;
   const nowD = new Date(d.now * 1000), nowMin = nowD.getHours() * 60 + nowD.getMinutes();
   let html = `<div class="tl-axis sched"><div></div><div><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><div></div></div>`;
   d.days.forEach((day, i) => {
@@ -274,6 +318,12 @@ function schedFile(f) {
   const fr = new FileReader(); fr.onload = () => schedSend(fr.result); fr.readAsDataURL(f);
 }
 $("#sched-pick").onclick = () => $("#sched-file").click();
+$("#sched-refresh").onclick = async () => {
+  schedStatus("Смотрю на сайте…");
+  const r = await API.schedule_refresh();
+  if (r.ok) { schedStatus(r.days.length ? "График обновлён" : "Изменений нет", "green"); loadSchedule(); loadOutages(); }
+  else schedStatus(r.error || "Не получилось", "amber");
+};
 $("#sched-file").onchange = e => { schedFile(e.target.files[0]); e.target.value = ""; };
 $$("#sched-ask button").forEach(b => b.onclick = () => schedSend("", b.dataset.day));
 document.addEventListener("paste", e => {
@@ -389,7 +439,31 @@ async function loadUsage() {
       <div><i style="background:var(--amber)"></i>От батареи ${kwh(it.b)}</div>${it.peak ? `<div>Пик ${Math.round(it.peak)} W</div>` : ""}
       ${money(it.grid) ? `<div>Взято ${money(it.grid).replace(" · ", "")}</div>` : ""}`,
   });
+  // фон: медиана ночных часов (02–05) за неделю — то, что ест дом, когда никто ничего не делает
+  const night = hours.filter(r => !r.current && r.t >= now - 7 * DAY && [2, 3, 4].includes(new Date(r.t * 1000).getHours()) && r.out > 0).map(r => r.out).sort((a, b) => a - b);
+  const base = night.length >= 3 ? night[Math.floor(night.length / 2)] : null;
+  const grn = v => v.toLocaleString("ru-RU", { maximumFractionDigits: 0 });
+  const loadsAll = d.loads || [], week = loadsAll.filter(x => x.end >= now - 7 * DAY);
+  const top = week.reduce((m, x) => !m || x.w > m.w ? x : m, null);
+  $("#use-extra").innerHTML =
+    statCard("Фон", base != null ? `${Math.round(base)}<small>W</small>` : "—", base != null ? `ночью, когда всё спит · ${kwh(base * 24)} кВт·ч в сутки` : "посчитаю после нескольких ночей") +
+    statCard("Фон за месяц", base != null && tariff ? `${grn(base * 24 * 30 / 1000 * tariff)}<small>грн</small>` : "—", base != null ? `${kwh(base * 24 * 30)} кВт·ч, если ничего не включать` : " ") +
+    statCard("Крупные включения", week.length ? `${week.length}` : "—", week.length ? `за 7 дней · ${kwh(week.reduce((s, x) => s + x.wh, 0))} кВт·ч` : `от ${d.load_step || 300} W, за 7 дней не было`) +
+    statCard("Самое мощное", top ? `${top.w}<small>W</small>` : "—", top ? `${dm(top.start)} в ${hm(top.start)}, ${fmtDur(top.end - top.start)}` : "за 7 дней");
+  const drawLoads = () => {
+    const day = days[useSel], a = day.t, b = dayAdd(a, 1);
+    const rows = loadsAll.filter(x => x.start >= a && x.start < b).sort((x, y) => x.start - y.start);
+    const live = day.current ? (LIVE.loads || []) : [];
+    $("#use-loads-title").textContent = `Крупные включения — ${day.current ? "сегодня" : dm(day.t)}`;
+    $("#use-loads-sub").textContent = `Когда выход вырос на ${d.load_step || 300} W и больше и держался; что именно включили, станция не знает`;
+    $("#use-loads").innerHTML = `<tr><th>Когда</th><th>Мощность</th><th>Сколько работало</th><th>Ушло</th><th></th></tr>` +
+      (rows.length || live.length ? rows.map(x => `<tr><td>${hm(x.start)} – ${hm(x.end)}</td><td>+${x.w} W</td><td>${fmtDur(x.end - x.start)}</td>
+        <td>${x.wh} Вт·ч</td><td class="note">${tariff && x.wh >= 50 ? "≈ " + (x.wh / 1000 * tariff).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " грн" : ""}</td></tr>`).join("") +
+        live.map(x => `<tr class="live"><td>${hm(x.t)} – идёт</td><td>+${x.w} W</td><td>${fmtDur(now - x.t)}</td><td>…</td><td></td></tr>`).join("")
+        : `<tr><td colspan="5" class="muted">За этот день крупных включений не замечено.</td></tr>`);
+  };
   const drawHours = () => {
+    drawLoads();
     const day = days[useSel], hs = [];
     for (let hh = 0; hh < 24; hh++) { const rs = day.hours.filter(x => new Date(x.t * 1000).getHours() === hh);
       const d0 = new Date(day.t * 1000); d0.setHours(hh);
@@ -430,6 +504,11 @@ async function loadSettings() {
   if (API.schedule_get) API.schedule_get().then(d => {
     sel.innerHTML = `<option value="">не выбрана</option>` + (d.groups || []).map(g => `<option ${g === S.group ? "selected" : ""}>${g}</option>`).join("");
     sel.onchange = () => { S.group = sel.value; scheduleSave(); };
+  });
+  if (API.schedule_get) API.schedule_get().then(d => {
+    const src = $("#set-source");
+    src.innerHTML = `<option value="">не брать</option>` + (d.sources || []).map(([k, n]) => `<option value="${k}" ${k === S.sched_source ? "selected" : ""}>${esc(n)}</option>`).join("");
+    src.onchange = () => { S.sched_source = src.value; scheduleSave(); };
   });
   if (API.actions_info) API.actions_info().then(a => {
     if (!a.available || !a.power) $("#act-power-sub").textContent = "На этом ПК переключить режим не получится";
