@@ -1,6 +1,6 @@
 {
- "version": "1.2.2",
+ "version": "1.2.3",
  "zip": "https://raw.githubusercontent.com/Disappearl/gendome3000ua/main/release/%D0%A1%D1%82%D0%B0%D0%BD%D1%86%D0%B8%D1%8F%20Gendome.zip",
- "sha256": "93f4cb934a595cd3fbec100ecb52e00b539b93cfea858334b515b3c30e06dd38",
- "notes": "Свой значок у окна и ярлыка"
+ "sha256": "f6b37308e20b094531ce4329c9dff43059b68f87dca036c946f2432262ea4f2e",
+ "notes": "Понятное сообщение, когда станция на связи, но не шлёт данные; подсказка открыть приложение на телефоне"
 }

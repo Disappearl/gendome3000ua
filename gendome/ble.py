@@ -13,6 +13,12 @@ from .protocol import NAME_PREFIX, NOTIFY_UUID, Assembler, parse_registers
 
 log = logging.getLogger(__name__)
 SILENCE_SEC = 45        # столько без посылок в одном подключении — переподключаемся
+NO_DATA_HINT = ("Станция на связи, но не присылает данные. Открой приложение Gendome на телефоне, "
+                "дождись показаний и закрой его — после этого данные пойдут сюда")
+
+
+class NoData(RuntimeError):
+    """Подключились, но станция не шлёт показаний (только приветственную посылку)."""
 
 
 class Station:
@@ -36,6 +42,7 @@ class Station:
         self._stop = asyncio.Event()
         self._kick = asyncio.Event()
         self._memorized: str | None = None
+        self.no_data = 0               # подряд подключений без показаний
 
     def _recall(self) -> str | None:
         try:
@@ -104,6 +111,13 @@ class Station:
                 await self._session(addr)
                 kicked = self._kick.is_set()
                 delay = 3.0
+            except NoData:
+                self.no_data += 1
+                log.warning("connected, but no data from the station (%d in a row)", self.no_data)
+                self.on_status(NO_DATA_HINT)
+                # не держим станцию занятой: телефону нужно окно, чтобы подключиться
+                await self._sleep(20 if self.no_data < 3 else 60)
+                continue
             except (Exception, asyncio.CancelledError) as e:  # noqa: BLE001 — WinRT бросает и CancelledError
                 log.warning("ble error: %r", e)
                 self.on_status(f"Связь потеряна: {e}" if str(e) else "Связь потеряна")
@@ -123,9 +137,10 @@ class Station:
         asm = Assembler()
         disconnected = asyncio.Event()
         last_rx = time.time()          # своё на каждое подключение: старое молчание не рвёт новое
+        got = False
 
         def on_notify(_char, data: bytearray) -> None:
-            nonlocal last_rx
+            nonlocal last_rx, got
             try:
                 msg = asm.feed(bytes(data))
                 if msg is None:
@@ -135,6 +150,8 @@ class Station:
                 log.exception("bad packet")
                 return
             if regs:
+                got = True
+                self.no_data = 0
                 last_rx = time.time()
                 self.regs.update(regs)
                 self.updated_at = last_rx
@@ -149,6 +166,8 @@ class Station:
             while not self._kick.is_set() and not disconnected.is_set():
                 await self._sleep(1)
                 if time.time() - last_rx > SILENCE_SEC:
+                    if not got:
+                        raise NoData()
                     raise RuntimeError("станция перестала присылать данные")
             if client.is_connected:
                 try:
