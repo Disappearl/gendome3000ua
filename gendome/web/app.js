@@ -288,7 +288,8 @@ async function loadSchedule() {
   if (!d.available) { card.hidden = true; return; }
   const upd = d.days.map(x => x.updated).filter(Boolean).sort().pop();
   $("#sched-sub").textContent = (d.group ? `Группа ${d.group}` : "Группа не выбрана — укажи её в настройках") +
-    (d.source ? " · берётся с сайта сам" : "") + (upd ? ` · обновлён ${upd.slice(8, 10)}.${upd.slice(5, 7)} в ${upd.slice(11)}` : "");
+    (d.source ? " · берётся с сайта сам" : "") + (upd ? ` · обновлён ${upd.slice(8, 10)}.${upd.slice(5, 7)} в ${upd.slice(11)} (Украина)` : "") +
+    (d.shift ? ` · часы показаны по ПК (${d.shift > 0 ? "+" : ""}${d.shift} ч к Украине)` : "");
   $("#sched-refresh").hidden = !d.source;
   const nowD = new Date(d.now * 1000), nowMin = nowD.getHours() * 60 + nowD.getMinutes();
   let html = `<div class="tl-axis sched"><div></div><div><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><div></div></div>`;
@@ -491,7 +492,7 @@ async function loadSettings() {
   $$(".stepper").forEach(st => {
     const k = st.dataset.k, mn = +st.dataset.min, mx = +st.dataset.max, step = +st.dataset.step, unit = st.dataset.unit;
     st.innerHTML = `<button>−</button><span class="v"></span><button>+</button>`;
-    const v = $(".v", st), set = n => { S[k] = Math.min(mx, Math.max(mn, n)); v.textContent = `${S[k]} ${unit}`; };
+    const v = $(".v", st), set = n => { S[k] = Math.min(mx, Math.max(mn, n)); v.textContent = `${st.dataset.sign && S[k] > 0 ? "+" : ""}${S[k]} ${unit}`; };
     set(S[k]);
     const [minus, plus] = $$("button", st);
     minus.onclick = () => { set(S[k] - step); scheduleSave(); };

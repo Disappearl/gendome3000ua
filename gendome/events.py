@@ -114,6 +114,7 @@ class Settings:
     tg_quiet_from: int = 23
     tg_quiet_to: int = 7
     tg_monthly: bool = True       # отчёт за месяц в Telegram первого числа
+    sched_shift: int = 0          # часы на ПК минус время Украины: график хранится по Украине, показывается по ПК
 
     @classmethod
     def try_load(cls) -> "Settings | None":

@@ -691,7 +691,7 @@ class Bar:
         logging.info("schedule saved for %s (telegram)", date)
         if not group:
             return f"Запомнил график на {report.day_name(day)}. Группа не выбрана — укажи её в настройках окна станции."
-        iv = res["groups"].get(group) or []
+        iv = self.sched.intervals(group, day) or []
         return f"Запомнил график на {report.day_name(day)}. Группа {group}: {self.sched.fmt_intervals(iv)}"
 
     # --- связь с окном станции (отдельный процесс) через файлы в data/ ---

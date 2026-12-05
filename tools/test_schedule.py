@@ -199,7 +199,22 @@ def test_storage(tmp: Path) -> None:
     check("настоящая папка data не тронута", before == after)
 
 
+def test_shift() -> None:
+    """Часы ПК не по Украине: график переезжает на shift минут, хвост — в соседний день."""
+    d = dt.date(2026, 12, 5)
+    t = d + dt.timedelta(days=1)
+    data = {"days": {d.isoformat(): {"groups": {"2.1": [[1050, 1350], [1380, 1440]]}},
+                     t.isoformat(): {"groups": {"2.1": [[0, 120], [600, 660]]}}}}
+    iv = schedule.intervals
+    check("сдвиг 0 — как в файле", iv("2.1", d, data, 0) == [[1050, 1350], [1380, 1440]])
+    check("+1 ч: 17:30–22:30 → 18:30–23:30", iv("2.1", d, data, 60) == [[1110, 1410]])
+    check("+1 ч: хвост 23:00–24:00 → завтра 00:00", iv("2.1", t, data, 60) == [[0, 180], [660, 720]])
+    check("−1 ч: завтрашнее 00:00 → сегодня 23:00", iv("2.1", d, data, -60) == [[990, 1290], [1320, 1440]])
+    check("нет графика на день — None", iv("2.1", t + dt.timedelta(days=1), data, 60) is None)
+
+
 def main() -> int:
+    test_shift()
     if len(sys.argv) < 2:
         print("usage: test_schedule.py <sample image>")
         return 2

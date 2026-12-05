@@ -105,15 +105,17 @@ class Api:
     @staticmethod
     def _sched_history() -> dict:
         """График своей группы по прошлым дням: {"ГГГГ-ММ-ДД": [[с, по], …]} — для сверки с фактом."""
+        import datetime as dt
         try:
             from . import schedule
             group = ev.Settings.load().group
             if not group:
                 return {}
             out = {}
-            for day, info in schedule.load()["days"].items():
-                iv = (info.get("groups") or {}).get(group)
-                if isinstance(iv, list):
+            data = schedule.load()
+            for day in data["days"]:
+                iv = schedule.intervals(group, dt.date.fromisoformat(day), data)
+                if iv is not None:
                     out[day] = iv
             return out
         except Exception:  # noqa: BLE001
@@ -183,7 +185,8 @@ class Api:
         except Exception:  # noqa: BLE001
             sources = []
         return {"available": True, "group": group, "groups": schedule.GROUPS, "days": days, "now": time.time(),
-                "sources": sources, "source": ev.Settings.load().sched_source}
+                "sources": sources, "source": ev.Settings.load().sched_source,
+                "shift": schedule.shift_minutes() // 60}
 
     def schedule_refresh(self):
         """Забрать график с сайта сейчас (не чаще раза в пару минут)."""

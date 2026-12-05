@@ -29,7 +29,7 @@
     const out = 150 + 80 * rnd() + (new Date(t * 1000).getHours() > 18 ? 90 : 0);
     hours.push({ t, out, grid: out * (1 - off) + 300 * rnd(), batt: out * off, peak: out * 1.6, current: t + H > now });
   }
-  let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, offset_x: 0 };
+  let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, offset_x: 0 };
   const P = v => Promise.resolve(v);
   window.MOCK_API = {
     live: () => P({ online: true, status: "", soc: 88, input_w: 0, output_w: 184, minutes: 572, charging: false, grid: false, solar_w: 0,
@@ -45,7 +45,7 @@
     tg_find: () => P({ chat: "5551234", info: "Тест" }), tg_test: () => P({ ok: true, error: "" }),
     demo_toast: () => P(true), open_folder: () => P(true), pending_tab: () => P(null),
     battery: () => P({ points: [1, 2, 3, 4, 5].map(i => ({ t: now - (6 - i) * 2 * D, used: 8 + i * 3, wh: (8 + i * 3) * (22 - i * .2), whpp: 22 - i * .2 })), whpp: 21.4, n: 5, usable_kwh: 2.14 }),
-    schedule_get: () => P({ available: true, source: "oem", sources: [["oem", "Одесская область (ДТЭК)"]], group: "2.1", groups: ["1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1", "4.2", "5.1", "5.2", "6.1", "6.2"], now,
+    schedule_get: () => P({ available: true, shift: 1, source: "oem", sources: [["oem", "Одесская область (ДТЭК)"]], group: "2.1", groups: ["1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1", "4.2", "5.1", "5.2", "6.1", "6.2"], now,
       days: [{ date: "", label: "Сегодня", known: true, intervals: [[480, 720], [1110, 1350]], updated: null, text: "08:00–12:00, 18:30–22:30" },
              { date: "", label: "Завтра", known: false, intervals: null, updated: null, text: "" }] }),
     schedule_upload: (u, day) => P(day ? { ok: true, label: "завтра" } : { ok: false, need_date: true }),

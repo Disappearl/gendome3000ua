@@ -384,14 +384,55 @@ def save_day(date: str, groups: dict, updated: str | None, source: str) -> None:
     events.write_atomic(path(), json.dumps({"days": dict(sorted(days.items()))}, ensure_ascii=False, indent=1))
 
 
-def intervals(group: str, day: dt.date, data: dict | None = None) -> list[list[int]] | None:
-    """Отключения группы в этот день (минуты от полуночи); None — графика на день нет."""
-    data = load() if data is None else data
+_shift_cache: tuple[float, int] = (-1.0, 0)
+
+
+def shift_minutes() -> int:
+    """На сколько минут часы ПК впереди Украины (настройка sched_shift, часы). Перечитывается при смене настроек."""
+    global _shift_cache
     try:
-        iv = data["days"][day.isoformat()]["groups"][group]
-        return _merge(iv)
+        mtime = events.SETTINGS.stat().st_mtime
+    except OSError:
+        return 0
+    if mtime != _shift_cache[0]:
+        s = events.Settings.try_load()
+        if s is None:
+            return _shift_cache[1]
+        try:
+            hours = max(-12, min(12, int(s.sched_shift)))
+        except (TypeError, ValueError):
+            hours = 0
+        _shift_cache = (mtime, hours * 60)
+    return _shift_cache[1]
+
+
+def _raw(group: str, day: dt.date, data: dict) -> list[list[int]] | None:
+    try:
+        return _merge(data["days"][day.isoformat()]["groups"][group])
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def intervals(group: str, day: dt.date, data: dict | None = None, shift: int | None = None) -> list[list[int]] | None:
+    """Отключения группы в этот день по часам ПК (минуты от полуночи); None — графика на день нет.
+
+    В файле график по времени Украины; shift (минуты, по умолчанию из настроек) переносит его на часы ПК,
+    хвост через полночь переезжает в соседний день.
+    """
+    data = load() if data is None else data
+    shift = shift_minutes() if shift is None else shift
+    own = _raw(group, day, data)
+    if not shift or own is None:
+        return own
+    out = []
+    for d_off in (-1, 0, 1):                       # соседние дни (по Украине), чьи часы попадают в этот день ПК
+        src = own if d_off == 0 else _raw(group, day + dt.timedelta(days=d_off), data)
+        for a, b in src or []:
+            a, b = a + shift + d_off * DAY, b + shift + d_off * DAY
+            a, b = max(a, 0), min(b, DAY)
+            if a < b:
+                out.append([a, b])
+    return _merge(out)
 
 
 def _at(day: dt.date, minute: int) -> dt.datetime:
