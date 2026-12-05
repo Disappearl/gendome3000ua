@@ -28,6 +28,7 @@ HISTORY_KEEP = 31 * 86400         # минутные точки за месяц
 HISTORY_STEP = 60
 CONFIRM_SEC = 15                  # смена «свет есть/нет» — если держится 15 с (станция шлёт круг за ~10 с)
 MAX_GAP = 90                      # дольше без посылок — энергию за пропуск не считаем
+GAP_SHARE = 0.02                  # пропусков меньше 2 % отключения — на замер ёмкости почти не влияют
 OBS_GAP = 180                     # дольше без посылок — «не наблюдали» (сон, гибернация, полоска не работала)
 QUEUE_MAX = 2000                  # строк журнала, ждущих записи (файл открыт в Excel)
 AVG_SEC = 900                     # средняя нагрузка для прогноза — за последние 15 минут
@@ -234,6 +235,9 @@ def load_outages(since: float = 0) -> list[dict]:
     return out
 
 
+NOTE_START_UNSEEN = "начало — при запуске полоски, могло быть раньше"
+
+
 def capacity_points() -> list[dict]:
     """Замеры ёмкости по отключениям: сколько Вт·ч ушло на выход за 1 % заряда.
 
@@ -244,7 +248,10 @@ def capacity_points() -> list[dict]:
         if o["end"] is None or o["soc_start"] is None or o["soc_end"] is None or not o["kwh"]:
             continue
         used = o["soc_start"] - o["soc_end"]
-        if used < 5 or o["note"]:
+        # начало не застали (полоска запустилась, когда света уже не было) — замеру не мешает: заряд в начале
+        # и отданная энергия считаются с одной и той же минуты. Мешают перерывы и конец после перерыва.
+        bad = [n for n in (o["note"] or "").split("; ") if n and n != NOTE_START_UNSEEN]
+        if used < 5 or bad:
             continue
         whpp = o["kwh"] * 1000 / used
         if 8 <= whpp <= 45:                    # иначе это ошибка замера, а не батарея
@@ -541,7 +548,7 @@ class Tracker:
         used = soc_s - soc_e if soc_s is not None and soc_e is not None and soc_s >= soc_e else ""
         notes = []
         if not seen_start:
-            notes.append("начало — при запуске полоски, могло быть раньше")
+            notes.append(NOTE_START_UNSEEN)
         if not seen_end:
             notes.append("конец — после перерыва в наблюдении, свет могли дать раньше")
         elif gaps:
@@ -563,8 +570,8 @@ class Tracker:
             self._close_hour()
             self.hour = {"t": hs, "out": 0.0, "grid": 0.0, "batt": 0.0, "peak": 0}
             self._dirty = True             # сразу на диск: иначе после сбоя час запишется дважды
-        if dt > MAX_GAP and self.outage is not None:
-            self.outage["gaps"] = True
+        if dt > MAX_GAP and self.outage is not None:     # энергию за пропуск не знаем — запоминаем, сколько пропущено
+            self.outage["gap_s"] = self.outage.get("gap_s", 0) + dt
         if not 0 < dt <= MAX_GAP:
             return
         out = r.output_w or 0
@@ -688,6 +695,8 @@ class Tracker:
         self._now = now
         dt = data_time - self._last_data if self._last_data else 0
         gap = bool(self._seen) and now - self._seen > OBS_GAP
+        if not self._last_data and self._seen and self.outage is not None and now - self._seen > MAX_GAP:
+            self.outage["gap_s"] = self.outage.get("gap_s", 0) + now - self._seen   # полоску перезапускали
         self._last_data = data_time
         self._seen = now
         if r.output_w is not None:
@@ -738,7 +747,7 @@ class Tracker:
         o = self.outage or {"start": t0, "soc_start": r.soc}
         soc_s = o.get("soc_start")
         self._write_outage(o["start"], t0, soc_s, r.soc, o.get("wh"), o.get("seen_start", True), not was_gap,
-                           bool(o.get("gaps")))
+                           bool(o.get("gaps")) or o.get("gap_s", 0) > GAP_SHARE * max(1.0, t0 - o["start"]))
         self.outage = None
         self.low_sent = self.hib_done = False
         used = soc_s - r.soc if (soc_s is not None and r.soc is not None and soc_s >= r.soc) else None
