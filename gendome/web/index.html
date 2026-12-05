@@ -206,6 +206,7 @@
         <div class="stepper" data-k="sched_warn" data-min="0" data-max="120" data-step="5" data-unit="мин"></div></div>
       <div class="row"><div><b>Часы на ПК отличаются от Украины</b><span>Графики грузятся по времени Украины, а показываются по часам ПК. Если на ПК на час больше — поставь +1</span></div>
         <div class="stepper" data-k="sched_shift" data-min="-12" data-max="12" data-step="1" data-unit="ч" data-sign="1"></div></div>
+      <div class="field wide"><span>Ещё группы для картинки графика в Telegram</span><input type="text" data-k="sched_groups" placeholder="например: 4.1, 3.2"></div>
     </div>
     <div class="card set">
       <h3>Пока нет света</h3>
@@ -239,6 +240,8 @@
         <input type="checkbox" class="switch" data-k="tg_daily"></label>
       <div class="row"><div><b>Во сколько присылать сводку</b><span>Час по местному времени</span></div>
         <div class="stepper" data-k="tg_daily_hour" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
+      <label class="row"><div><b>Картинка графика</b><span>Изменился график с сайта — прислать таблицу по своей группе и группам из «Графика отключений»; кнопка «📅 График» тоже отвечает картинкой</span></div>
+        <input type="checkbox" class="switch" data-k="tg_sched_card"></label>
       <label class="row"><div><b>Итоги недели</b><span>В понедельник: часы без света и как это сходится с графиком</span></div>
         <input type="checkbox" class="switch" data-k="tg_weekly"></label>
       <label class="row"><div><b>Отчёт за месяц</b><span>Первого числа: часы без света, кВт·ч, гривны, ёмкость батареи</span></div>

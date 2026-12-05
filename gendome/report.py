@@ -141,6 +141,134 @@ def schedule_text(group: str, today: dt.date | None = None) -> str:
     return "\n".join(lines) or "Графика на сегодня и завтра у меня нет — перешли мне картинку с графиком."
 
 
+def card_groups(own: str, extra: str) -> list[str]:
+    """Группы для картинки графика: своя первой, потом дополнительные из настроек («4.1, 3.2»)."""
+    out = []
+    for g in [own] + extra.replace(";", ",").replace(" ", ",").split(","):
+        g = g.strip()
+        if g and g not in out:
+            out.append(g)
+    return out
+
+
+def schedule_png(groups: list[str], today: dt.date | None = None, now: dt.datetime | None = None) -> bytes | None:
+    """Картинка графика отключений: на каждую группу таблица «сегодня / завтра» по часам, половинки часа видны.
+    None — графика на сегодня и завтра нет ни для одной группы."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from . import schedule
+    from .cards import font
+    today = today or dt.date.today()
+    now = now or dt.datetime.now()
+    data = schedule.load()
+    days = [today, today + dt.timedelta(days=1)]
+    table = {g: [schedule.intervals(g, d, data) for d in days] for g in groups}
+    days_ok = [i for i in range(2) if any(table[g][i] is not None for g in groups)]
+    if not groups or not days_ok:
+        return None
+    shift = schedule.shift_minutes()
+    k = 2
+    W, PAD = 1000 * k, 28 * k
+    LBL = 150 * k                                    # колонка с названиями строк
+    CW = (W - 2 * PAD - LBL) / 24                    # ширина часа
+    HEAD, ROW = 66 * k, 46 * k                       # шапка с часами, строка дня
+    PILL = 64 * k                                    # плашка «Очередь 2.1»
+    block = PILL + HEAD + ROW * len(days_ok) + 24 * k
+    TOP = 104 * k
+    H = TOP + block * len(groups) + 84 * k
+    WHITE, INK, SOFT, GRID = (255, 255, 255), (20, 20, 20), (95, 99, 104), (206, 208, 212)
+    GRAY, YEL, NOW = (208, 210, 214), (255, 228, 0), (226, 60, 50)
+    img = Image.new("RGB", (W, H), WHITE)
+    d = ImageDraw.Draw(img, "RGBA")
+    f_title, f_sub = font("segoeui.ttf", 34 * k), font("segoeui.ttf", 14 * k)
+    f_pill, f_row, f_hour, f_leg = (font("seguisb.ttf", 22 * k), font("seguisb.ttf", 14 * k),
+                                    font("segoeui.ttf", 12 * k), font("segoeui.ttf", 15 * k))
+
+    def bolt(cx, cy, s, fill, cross):
+        pts = [(0.15, -0.5), (-0.3, 0.08), (0.0, 0.08), (-0.15, 0.5), (0.3, -0.1), (0.0, -0.1), (0.15, -0.5)]
+        d.polygon([(cx + x * s, cy + y * s) for x, y in pts], fill=fill, outline=INK, width=max(1, k))
+        if cross:
+            d.line([cx - 0.38 * s, cy - 0.42 * s, cx + 0.38 * s, cy + 0.42 * s], fill=INK, width=2 * k)
+
+    d.text((W / 2, 26 * k), "График отключений", font=f_title, fill=INK, anchor="mt")
+    tz = ("время по Украине" if not shift else
+          f"время ПК ({'+' if shift > 0 else '−'}{abs(shift) // 60} ч к Украине)")
+    upd = max(((data["days"].get(x.isoformat()) or {}).get("updated") or "") for x in days)
+    d.text((W / 2, 74 * k), tz + (f" · обновлён {upd[11:16]} {upd[8:10]}.{upd[5:7]}" if len(upd) >= 16 else ""),
+           font=f_sub, fill=SOFT, anchor="mt")
+    y = TOP
+    for g in groups:
+        pw = d.textlength(f"Очередь {g}", font=f_pill) + 48 * k
+        d.rounded_rectangle([W / 2 - pw / 2, y, W / 2 + pw / 2, y + 46 * k], radius=23 * k, fill=YEL)
+        d.text((W / 2, y + 23 * k), f"Очередь {g}", font=f_pill, fill=INK, anchor="mm")
+        y += PILL
+        x0, x1 = PAD, W - PAD
+        y1 = y + HEAD + ROW * len(days_ok)
+        d.rounded_rectangle([x0, y, x1, y1], radius=10 * k, outline=GRID, width=k)
+        d.multiline_text((x0 + 12 * k, y + HEAD / 2), "Часовые\nпромежутки", font=f_row, fill=INK, anchor="lm",
+                         spacing=2 * k)
+        for h in range(24):                          # подписи часов вертикально
+            lab = Image.new("RGBA", (int(HEAD - 12 * k), int(CW)), (0, 0, 0, 0))
+            ImageDraw.Draw(lab).text((lab.width / 2, lab.height / 2), f"{h:02d}-{h + 1:02d}", font=f_hour,
+                                     fill=INK, anchor="mm")
+            lab = lab.rotate(90, expand=True)
+            cx = x0 + LBL + h * CW
+            img.paste(lab, (int(cx + (CW - lab.width) / 2), int(y + (HEAD - lab.height) / 2)), lab)
+        for r, di in enumerate(days_ok):
+            ry = y + HEAD + r * ROW
+            day = days[di]
+            d.text((x0 + 12 * k, ry + ROW / 2), f"{'Сегодня' if di == 0 else 'Завтра'} {day:%d.%m}", font=f_row,
+                   fill=INK, anchor="lm")
+            iv = table[g][di]
+            if iv is None:
+                d.text((x0 + LBL + 12 * CW, ry + ROW / 2), "графика пока нет", font=f_leg, fill=SOFT, anchor="mm")
+            for h in range(24 if iv is not None else 0):
+                a, b = h * 60, h * 60 + 60
+                cx = x0 + LBL + h * CW
+                parts = [(max(a, s), min(b, e)) for s, e in iv if s < b and e > a]
+                for s, e in parts:
+                    d.rectangle([cx + (s - a) / 60 * CW, ry, cx + (e - a) / 60 * CW, ry + ROW], fill=GRAY)
+                off = sum(e - s for s, e in parts)
+                if off >= 60:
+                    bolt(cx + CW / 2, ry + ROW / 2, 15 * k, (255, 255, 255), True)
+                elif off > 0:
+                    bolt(cx + CW / 2, ry + ROW / 2, 15 * k, YEL, False)
+            if di == 0 and iv is not None:           # где мы сейчас
+                nx = x0 + LBL + (now.hour * 60 + now.minute) / 60 * CW
+                d.line([nx, ry + 3 * k, nx, ry + ROW - 3 * k], fill=NOW, width=2 * k)
+        for r in range(len(days_ok) + 1):            # сетка
+            yy = y + HEAD + r * ROW
+            if r < len(days_ok):
+                d.line([x0, yy, x1, yy], fill=GRID, width=k)
+        for h in range(25):
+            xx = x0 + LBL + h * CW
+            if h < 24:
+                d.line([xx, y, xx, y1], fill=GRID, width=k)
+        y = y1 + 24 * k
+
+    lx, ly = PAD, H - 62 * k                          # легенда
+    for kind, text in (("on", "Свет есть"), ("off", "Света нет"), ("first", "Света не будет\nпервые 30 мин"),
+                       ("second", "Света не будет\nвторые 30 мин"), ("now", "Сейчас")):
+        bw, bh = 30 * k, 40 * k
+        d.rectangle([lx, ly, lx + bw, ly + bh], fill=WHITE, outline=GRID, width=k)
+        if kind == "off":
+            d.rectangle([lx, ly, lx + bw, ly + bh], fill=GRAY)
+            bolt(lx + bw / 2, ly + bh / 2, 15 * k, (255, 255, 255), True)
+        elif kind in ("first", "second"):
+            d.rectangle([lx + (0 if kind == "first" else bw / 2), ly, lx + (bw / 2 if kind == "first" else bw),
+                         ly + bh], fill=GRAY)
+            bolt(lx + bw / 2, ly + bh / 2, 15 * k, YEL, False)
+        elif kind == "now":
+            d.line([lx + bw / 2, ly + 3 * k, lx + bw / 2, ly + bh - 3 * k], fill=NOW, width=2 * k)
+        d.multiline_text((lx + bw + 12 * k, ly + bh / 2), text, font=f_leg, fill=SOFT, anchor="lm", spacing=2 * k)
+        lx += bw + 24 * k + d.multiline_textbbox((0, 0), text, font=f_leg)[2]
+    out = io.BytesIO()
+    img.resize((W // k, H // k), Image.LANCZOS).save(out, "PNG")
+    return out.getvalue()
+
+
 def month_text(year: int, month: int, tariff: float, partial: bool = False) -> str:
     """Отчёт за месяц: отключения, потребление, деньги, ёмкость батареи."""
     a_day = dt.date(year, month, 1)

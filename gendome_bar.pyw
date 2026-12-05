@@ -476,14 +476,14 @@ class Bar:
         return a <= h < b if a < b else (h >= a or h < b) if a != b else False
 
     def notify(self, title: str, text: str, accent, icon: str, tg_icon: str, seconds: float | None = 15,
-               warn: bool = True, important: bool = False) -> None:
+               warn: bool = True, important: bool = False, send_tg: bool = True) -> None:
         """Всплывашка + звук + Telegram — по настройкам. В тихие часы в Telegram со звуком идёт только важное."""
         s = self.settings
         if s.notify:
             self.toasts.show(title, text, accent, icon, seconds=seconds)
             if s.sound:
                 self.ui.beep(warn)
-        if s.tg and s.tg_token and s.tg_chat:
+        if send_tg and s.tg and s.tg_token and s.tg_chat:
             tg.send_async(s.tg_token, s.tg_chat, f"{tg_icon} {title}\n{text}",
                           silent=not important and self.quiet_now())
 
@@ -514,25 +514,56 @@ class Bar:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def card_groups(self) -> list[str]:
+        return report.card_groups(self.settings.group, self.settings.sched_groups)
+
     def schedule_snapshot(self) -> tuple:
-        group, today = self.settings.group, dt.date.today()
+        """(группы, {группа: {дата: отрезки}}) на сегодня и завтра — своя группа и группы для картинки."""
+        groups, today = tuple(self.card_groups()), dt.date.today()
         snap = {}
-        if group and self.sched:
-            for day in (today, today + dt.timedelta(days=1)):
-                snap[day.isoformat()] = self.sched.intervals(group, day, self.sched_data)
-        return group, snap
+        if self.sched:
+            for g in groups:
+                snap[g] = {day.isoformat(): self.sched.intervals(g, day, self.sched_data)
+                           for day in (today, today + dt.timedelta(days=1))}
+        return groups, snap
 
     def schedule_changed(self) -> None:
-        """График перечитан: если для своей группы на сегодня или завтра он стал другим — сказать об этом."""
+        """График перечитан: если на сегодня или завтра он стал другим — сказать об этом (своя группа — всплывашкой),
+        а в Telegram прислать картинку-таблицу по всем группам из настроек."""
         old, new = self._sched_snap, self.schedule_snapshot()
         self._sched_snap = new
         if old is None or old[0] != new[0] or not new[0]:
             return
+        s = self.settings
+        card = s.tg_sched_card and s.tg and s.tg_token and s.tg_chat
+        notes = []
+        for g in new[0]:
+            for title, text in self.schedule_diff(g, old[1].get(g) or {}, new[1][g]):
+                notes.append(text)
+                if g == s.group:
+                    self.notify(title, text, self.ui.AMBER, "bolt", "📅", warn=False, send_tg=not card)
+        if notes and card:
+            try:
+                png = report.schedule_png(list(new[0]))
+            except Exception:  # noqa: BLE001
+                logging.exception("schedule card")
+                png = None
+            if png:
+                title = "📅 График изменился" if any("\nБыло:" in t for t in notes) else "📅 Появился график"
+                tg.send_photo_async(s.tg_token, s.tg_chat, png, title + "\n" + "\n".join(notes),
+                                    silent=self.quiet_now())
+            else:
+                tg.send_async(s.tg_token, s.tg_chat, "📅 График изменился\n" + "\n".join(notes),
+                              silent=self.quiet_now())
+
+    def schedule_diff(self, group: str, old: dict, new: dict) -> list[tuple[str, str]]:
+        """Что поменялось в графике группы с сайта: [(заголовок, текст)]."""
+        out = []
         today = dt.date.today()
-        for date, iv in new[1].items():
-            if iv is None or date not in old[1] and (self.sched_data["days"].get(date) or {}).get("source") != "dtek":
+        for date, iv in new.items():
+            if iv is None or date not in old and (self.sched_data["days"].get(date) or {}).get("source") != "dtek":
                 continue
-            was = old[1].get(date)
+            was = old.get(date)
             if date == today.isoformat():             # сегодня важно только то, что ещё впереди
                 nm = dt.datetime.now().hour * 60 + dt.datetime.now().minute
                 iv = [x for x in iv if x[1] > nm]
@@ -544,12 +575,12 @@ class Bar:
             if (self.sched_data["days"].get(date) or {}).get("source") != "dtek":
                 continue                              # загрузил сам (окно, бот) — ему уже ответили
             name = report.day_name(dt.date.fromisoformat(date), today)
-            text = f"{name.capitalize()}, группа {new[0]}: {self.sched.fmt_intervals(iv)}"
+            text = f"{name.capitalize()}, группа {group}: {self.sched.fmt_intervals(iv)}"
             if was is not None:
                 text += f"\nБыло: {self.sched.fmt_intervals(was)}"
             logging.info("schedule changed: %s", text.replace("\n", " | "))
-            self.notify("График изменился" if was is not None else "Появился график отключений", text,
-                        self.ui.AMBER, "bolt", "📅", warn=False)
+            out.append(("График изменился" if was is not None else "Появился график отключений", text))
+        return out
 
     def margin_warning(self, r: Reading) -> None:
         """Без света: один раз сказать, если заряда перестало хватать до включения по графику (и если снова хватает)."""
@@ -738,7 +769,10 @@ class Bar:
         if cmd in ("/today", "сегодня", "/day"):
             return report.day_text(dt.date.today(), float(s.tariff))
         if cmd in ("/schedule", "/grafik", "график"):
-            return report.schedule_text(s.group)
+            text = report.schedule_text(s.group)
+            groups = self.card_groups()
+            png = report.schedule_png(groups) if s.tg_sched_card and groups else None
+            return (png, text if s.group else "") if png else text
         return report.HELP
 
     def tg_photo(self, data: bytes, caption: str) -> str:

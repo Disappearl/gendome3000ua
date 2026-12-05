@@ -54,7 +54,8 @@ def send(token: str, chat: str, text: str, timeout: float = 15, *, silent: bool 
         return False, _error(e)
 
 
-def send_photo(token: str, chat: str, png: bytes, caption: str = "", timeout: float = 30) -> tuple[bool, str]:
+def send_photo(token: str, chat: str, png: bytes, caption: str = "", timeout: float = 30, *,
+               silent: bool = False) -> tuple[bool, str]:
     """Картинка (PNG) в чат."""
     token = token.strip()
     if not re.fullmatch(r"\d+:[\w-]+", token):
@@ -62,7 +63,8 @@ def send_photo(token: str, chat: str, png: bytes, caption: str = "", timeout: fl
     bound = "----gendome" + uuid.uuid4().hex
     nl = "\r\n"
     parts = []
-    for k, v in (("chat_id", str(chat).strip()), ("caption", caption)):
+    for k, v in (("chat_id", str(chat).strip()), ("caption", caption[:1024]),
+                 ("disable_notification", "true" if silent else "")):
         if v:
             parts.append(f'--{bound}{nl}Content-Disposition: form-data; name="{k}"{nl}{nl}{v}{nl}'.encode())
     parts.append(f'--{bound}{nl}Content-Disposition: form-data; name="photo"; filename="chart.png"{nl}'
@@ -75,6 +77,14 @@ def send_photo(token: str, chat: str, png: bytes, caption: str = "", timeout: fl
         return bool(r.get("ok")), r.get("description", "")
     except Exception as e:  # noqa: BLE001
         return False, _error(e)
+
+
+def send_photo_async(token: str, chat: str, png: bytes, caption: str = "", silent: bool = False) -> None:
+    def run():
+        ok, err = send_photo(token, chat, png, caption, silent=silent)
+        if not ok:
+            log.warning("telegram photo: %s", err)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def send_async(token: str, chat: str, text: str, silent: bool = False) -> None:

@@ -29,7 +29,7 @@
     const out = 150 + 80 * rnd() + (new Date(t * 1000).getHours() > 18 ? 90 : 0);
     hours.push({ t, out, grid: out * (1 - off) + 300 * rnd(), batt: out * off, peak: out * 1.6, current: t + H > now });
   }
-  let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, offset_x: 0 };
+  let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, tg_sched_card: true, sched_groups: "4.1", offset_x: 0 };
   const P = v => Promise.resolve(v);
   window.MOCK_API = {
     live: () => P(location.search.includes("grid") ? { online: true, status: "", soc: 62, input_w: 1400, output_w: 180, minutes: 95, charging: true, grid: true, solar_w: 0,

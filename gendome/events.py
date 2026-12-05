@@ -117,6 +117,8 @@ class Settings:
     tg_monthly: bool = True       # отчёт за месяц в Telegram первого числа
     tg_weekly: bool = True        # итоги недели в Telegram в понедельник
     sched_shift: int = 0          # часы на ПК минус время Украины: график хранится по Украине, показывается по ПК
+    tg_sched_card: bool = True    # график изменился — прислать в Telegram картинку-таблицу
+    sched_groups: str = ""        # ещё группы для картинки графика, через запятую («4.1, 3.2»)
 
     @classmethod
     def try_load(cls) -> "Settings | None":
