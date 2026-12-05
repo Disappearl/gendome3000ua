@@ -77,9 +77,11 @@ async function refreshLive() {
         : ` · до включения НЕ хватит ${fmtMin(-d.margin_min)}`);
     $("#state-sub").classList.toggle("red", d.margin_min != null && d.margin_min < 0);
   } else {
-    const extra = (d.next_off ? `По графику отключат в ${hm(d.next_off)}${dayStart(d.next_off) > dayStart(Date.now() / 1000) ? " завтра" : ""}` : "") +
-      (d.left_min ? `${d.next_off ? " · " : "Если свет пропадёт — "}запаса на ${fmtMin(d.left_min)}` : "");
-    $("#state-sub").classList.remove("red");
+    const cm = d.charge_margin, charge = d.off_soc != null && cm != null
+      ? ` · к нему будет ${d.off_soc} % — ${cm > 0 ? `хватит, запас ${fmtMin(cm)}` : cm === 0 ? "хватит впритык" : `не хватит ${fmtMin(-cm)}`}` : "";
+    const extra = (d.next_off ? `По графику отключат в ${hm(d.next_off)}${dayStart(d.next_off) > dayStart(Date.now() / 1000) ? " завтра" : ""}${d.off_end ? ` до ${hm(d.off_end)}` : ""}${charge}` : "") +
+      (d.left_min && !charge ? `${d.next_off ? " · " : "Если свет пропадёт — "}запаса на ${fmtMin(d.left_min)}` : "");
+    $("#state-sub").classList.toggle("red", cm != null && cm < 0);
     if (d.charging && d.minutes) { $("#state-title").textContent = "Заряжается"; $("#state-sub").textContent = `До 100 % — ${fmtMin(d.minutes)}${extra ? " · " + extra : ""}`; }
     else { $("#state-title").textContent = soc >= 99 ? "Заряжена" : "От сети"; $("#state-sub").textContent = extra || "Нагрузка идёт напрямую от сети"; }
   }
@@ -267,6 +269,18 @@ async function loadOutages() {
   $("#out-range").textContent = "последние 14 дней";
   $("#out-legend").hidden = !hasPlan;
   $("#out-match").textContent = hasPlan ? matchText(items, sched, now, isoDay, d.first) : "";
+  // по неделям
+  const weeks = d.weeks || [], hasW = weeks.some(w => w.plan_s != null);
+  $("#out-weeks-card").hidden = !weeks.length;
+  const dly = v => v == null ? "—" : Math.abs(v) < 2 ? "вовремя" : `${v > 0 ? "+" : "−"}${Math.abs(v)} мин`;
+  const wk = w => { const a = new Date(w.monday + "T00:00"), b = new Date(a); b.setDate(b.getDate() + 6);
+    return `${pad2(a.getDate())}.${pad2(a.getMonth() + 1)} – ${pad2(b.getDate())}.${pad2(b.getMonth() + 1)}`; };
+  $("#out-weeks").innerHTML = `<tr><th>Неделя</th><th>Без света</th><th>Отключений</th>${hasW ? "<th>По графику</th><th>Вне графика</th><th>Выключают</th><th>Включают</th>" : ""}</tr>` +
+    weeks.map((w, i) => `<tr class="${i === 0 && w.partial ? "live" : ""}"><td>${wk(w)}${i === 0 ? " (идёт)" : w.partial ? " (не целиком)" : ""}</td>
+      <td>${w.off_s ? fmtDur(w.off_s) : "—"}</td><td>${w.count || "—"}</td>
+      ${hasW ? `<td>${w.plan_s == null ? "нет графика" : w.plan_s ? fmtDur(w.plan_s) : "—"}</td>
+      <td>${w.plan_s == null ? "" : w.outside_s >= 60 ? fmtDur(w.outside_s) + (w.outside ? ` (${w.outside} откл.)` : "") : "—"}</td>
+      <td>${w.plan_s == null ? "" : dly(w.start_delay)}</td><td>${w.plan_s == null ? "" : dly(w.end_delay)}</td>` : ""}</tr>`).join("");
   // таблица
   const rows = [...items].reverse();
   $("#out-table").innerHTML = `<tr><th>Дата</th><th>Время</th><th>Длительность</th><th>Заряд</th><th>От батареи</th><th></th></tr>` +
@@ -357,17 +371,43 @@ function drawCells() {
     g.onmousemove = e => showTip(`<div class="t">Ячейка ${i + 1}</div><div><b>${(cells[i] / 1000).toFixed(3)} В</b></div>`, e.clientX, e.clientY); g.onmouseleave = hideTip; });
   $("#bat-cells-sub").textContent = `Разброс ${hi - lo} мВ — ${hi - lo <= 30 ? "ячейки ровные" : hi - lo <= 80 ? "в пределах нормы" : "заметный, стоит понаблюдать"} (на полном заряде и под нагрузкой разброс больше)`;
 }
+// Ёмкость по замерам: точки — отдельные отключения, линия — скользящая медиана по трём.
+function drawWear(pts, health) {
+  const el = $("#bat-wear");
+  $("#bat-wear-sub").textContent = !pts.length ? "" : health
+    ? `Сейчас ${health.pct} % от первых замеров${health.pct < 80 ? " — заметно меньше, чем было" : ""}. Отдельные точки гуляют от нагрузки и холода — смотри на линию`
+    : `Замеров: ${pts.length} — линия появится после четырёх`;
+  if (pts.length < 2) { el.innerHTML = `<div class="empty">Нужно хотя бы два замера — они появляются после отключений, за которые уходит 5 % заряда и больше.</div>`; return; }
+  const w = el.clientWidth, h = el.clientHeight, L = 50, R = 14, T = 26, B = 26, pw = w - L - R, ph = h - T - B;
+  const vals = pts.map(p => p.whpp / 10), hi = Math.max(...vals), lo = Math.min(...vals);
+  const y1 = Math.ceil(hi * 1.05 * 2) / 2, y0 = Math.max(0, Math.floor(lo * 0.85 * 2) / 2);
+  const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + DAY);
+  const X = t => L + (t - t0) / (t1 - t0) * pw, Y = v => T + ph - (v - y0) / (y1 - y0) * ph;
+  let svg = `<svg viewBox="0 0 ${w} ${h}">`;
+  for (let i = 0; i <= 3; i++) { const v = y0 + (y1 - y0) * i / 3;
+    svg += `<line class="gridline" x1="${L}" x2="${L + pw}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v.toLocaleString("ru-RU", { maximumFractionDigits: 1 })}</text>`; }
+  svg += `<text x="${L - 8}" y="9" text-anchor="end" style="font-size:10.5px">кВт·ч</text>`;
+  [t0, (t0 + t1) / 2, t1].forEach((t, i) => svg += `<text x="${X(t)}" y="${h - 8}" text-anchor="${["start", "middle", "end"][i]}">${dm(t)}</text>`);
+  if (health) svg += `<line class="wear-ref" x1="${L}" x2="${L + pw}" y1="${Y(health.first_kwh)}" y2="${Y(health.first_kwh)}"/>`;
+  if (pts.length >= 4) {
+    const med = a => { a = [...a].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+    const line = pts.map((p, i) => [X(p.t), Y(med(vals.slice(Math.max(0, i - 2), i + 1)))]);
+    svg += `<polyline class="wear-line" points="${line.map(p => p.join(",")).join(" ")}"/>`;
+  }
+  pts.forEach((p, i) => svg += `<circle class="wear-dot" cx="${X(p.t)}" cy="${Y(vals[i])}" r="3.5" fill-opacity="${pts.length >= 4 ? .45 : 1}" data-i="${i}"/>`);
+  el.innerHTML = svg + "</svg>";
+  $$(".wear-dot", el).forEach(c => { const p = pts[+c.dataset.i];
+    c.onmousemove = e => showTip(`<div class="t">${dm(p.t)}, ${hm(p.t)}</div><div><b>${(p.whpp / 10).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} кВт·ч</b> на 100 %</div><div>ушло ${p.used} %, отдано ${p.wh} Вт·ч</div>`, e.clientX, e.clientY);
+    c.onmouseleave = hideTip; });
+}
 async function loadBattery() {
   drawCells();
   if (!API.battery) return;
   const b = await API.battery(), d = LIVE, pts = b.points || [];
   const num = (v, n = 1) => v.toLocaleString("ru-RU", { minimumFractionDigits: n, maximumFractionDigits: n });
   let health = "—", healthSub = "нужно хотя бы 4 замера";
-  if (pts.length >= 4) {
-    const med = a => { a = [...a].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
-    const first = med(pts.slice(0, 3).map(p => p.whpp)), last = med(pts.slice(-3).map(p => p.whpp));
-    health = `${Math.round(last / first * 100)}<small>%</small>`; healthSub = "от первых замеров";
-  }
+  if (b.health) { health = `${b.health.pct}<small>%</small>`; healthSub = `от первых замеров (${num(b.health.first_kwh, 2)} → ${num(b.health.last_kwh, 2)} кВт·ч)`; }
+  drawWear(pts, b.health);
   $("#bat-stats").innerHTML =
     statCard("Отдаёт на выход", `${num(b.usable_kwh, 2)}<small>кВт·ч</small>`, b.n ? `от 100 до 0 %, по ${b.n} отключениям` : "оценка, уточнится после отключений") +
     statCard("Состояние", health, healthSub) +
@@ -451,6 +491,18 @@ async function loadUsage() {
     statCard("Фон за месяц", base != null && tariff ? `${grn(base * 24 * 30 / 1000 * tariff)}<small>грн</small>` : "—", base != null ? `${kwh(base * 24 * 30)} кВт·ч, если ничего не включать` : " ") +
     statCard("Крупные включения", week.length ? `${week.length}` : "—", week.length ? `за 7 дней · ${kwh(week.reduce((s, x) => s + x.wh, 0))} кВт·ч` : `от ${d.load_step || 300} W, за 7 дней не было`) +
     statCard("Самое мощное", top ? `${top.w}<small>W</small>` : "—", top ? `${dm(top.start)} в ${hm(top.start)}, ${fmtDur(top.end - top.start)}` : "за 7 дней");
+  // деньги за 30 дней: куда ушла энергия из сети
+  const rows30 = hours.filter(r => r.t >= dayAdd(today, -29));
+  const G = rows30.reduce((s, r) => s + r.grid, 0), direct = Math.min(G, rows30.reduce((s, r) => s + Math.max(0, r.out - r.batt), 0));
+  const charge = Math.max(0, G - direct), battOut = rows30.reduce((s, r) => s + r.batt, 0), loss = Math.max(0, charge - battOut);
+  const grn2 = wh => (wh / 1000 * tariff).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  $("#use-money").hidden = !(tariff && G >= 10);
+  if (tariff && G >= 10) $("#use-money").innerHTML =
+    statCard("Из сети за 30 дней", `${grn2(G)}<small>грн</small>`, `${kwh(G)} кВт·ч по ${tariff.toLocaleString("ru-RU")} грн`) +
+    statCard("Напрямую в розетки", `${grn2(direct)}<small>грн</small>`, `${kwh(direct)} кВт·ч, пока свет есть`) +
+    statCard("Зарядка и сама станция", `${grn2(charge)}<small>грн</small>`, `${kwh(charge)} кВт·ч сверх розеток: запас на отключения и работа станции`) +
+    statCard("Не вернулось", battOut >= 100 ? `${grn2(loss)}<small>грн</small>` : "—",
+      battOut >= 100 ? `${kwh(loss)} кВт·ч: столько из этого батарея не отдала в розетки` : "посчитаю после отключений");
   const drawLoads = () => {
     const day = days[useSel], a = day.t, b = dayAdd(a, 1);
     const rows = loadsAll.filter(x => x.start >= a && x.start < b).sort((x, y) => x.start - y.start);

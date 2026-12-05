@@ -108,6 +108,10 @@
         <span><i style="background:#e2604c"></i>По графику</span></div>
       <p class="muted small path" id="out-match"></p>
     </div>
+    <div class="card" id="out-weeks-card" hidden>
+      <div class="card-head"><div><h3>По неделям</h3><div class="muted small">Неделя с понедельника; «вне графика» — сколько света не было, когда по графику он должен был быть</div></div></div>
+      <div class="table-wrap"><table class="table" id="out-weeks"></table></div>
+    </div>
     <div class="card">
       <div class="card-head"><h3>Журнал</h3>
         <button class="btn ghost" id="out-folder"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Открыть папку</button>
@@ -130,6 +134,7 @@
       <div class="chart bars" id="use-days"></div>
     </div>
     <div class="grid four" id="use-extra"></div>
+    <div class="grid four" id="use-money" hidden></div>
     <div class="card">
       <div class="card-head"><h3 id="use-day-title">По часам</h3><div class="muted small" id="use-day-sub"></div></div>
       <div class="chart bars" id="use-hours"></div>
@@ -149,6 +154,11 @@
     <div class="card">
       <div class="card-head"><div><h3>Ячейки</h3><div class="muted small" id="bat-cells-sub"></div></div></div>
       <div class="chart cells" id="bat-cells"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Ёмкость со временем</h3>
+        <div class="muted small" id="bat-wear-sub"></div></div></div>
+      <div class="chart wear" id="bat-wear"></div>
     </div>
     <div class="card">
       <div class="card-head"><div><h3>Замеры ёмкости</h3>
@@ -229,6 +239,8 @@
         <input type="checkbox" class="switch" data-k="tg_daily"></label>
       <div class="row"><div><b>Во сколько присылать сводку</b><span>Час по местному времени</span></div>
         <div class="stepper" data-k="tg_daily_hour" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
+      <label class="row"><div><b>Итоги недели</b><span>В понедельник: часы без света и как это сходится с графиком</span></div>
+        <input type="checkbox" class="switch" data-k="tg_weekly"></label>
       <label class="row"><div><b>Отчёт за месяц</b><span>Первого числа: часы без света, кВт·ч, гривны, ёмкость батареи</span></div>
         <input type="checkbox" class="switch" data-k="tg_monthly"></label>
       <label class="row"><div><b>Тихие часы</b><span>В это время обычные сообщения приходят без звука; разряд и тревоги — со звуком</span></div>

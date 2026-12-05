@@ -60,25 +60,13 @@ def live_snapshot() -> dict:
         "cells": [g(k) for k in range(64, 80)] if len(mv) == 16 else [],
         "left_min": extra.get("left_min"), "avg_w": extra.get("avg_w"),
         "next_off": extra.get("next_off"), "back_at": extra.get("back_at"),
-        "margin_min": extra.get("margin_min"), "loads": extra.get("loads") or [],
+        "margin_min": extra.get("margin_min"), "off_end": extra.get("off_end"), "off_soc": extra.get("off_soc"),
+        "charge_margin": extra.get("charge_margin"), "loads": extra.get("loads") or [],
     }
 
 
 def first_data() -> float | None:
-    """С какого момента есть наблюдения: первая точка истории или первый час потребления."""
-    cands = []
-    try:
-        with open(ev.HISTORY, encoding="utf-8") as f:
-            cands.append(float(f.readline().split(",")[0]))
-    except (OSError, ValueError, IndexError):
-        pass
-    use = ev.load_usage(0)
-    if use:
-        cands.append(use[0]["t"])
-    outs = ev.load_outages(0)
-    if outs:
-        cands.append(outs[0]["start"])
-    return min(cands) if cands else None
+    return ev.first_data()
 
 
 class Api:
@@ -100,7 +88,15 @@ class Api:
 
     def outages(self):
         return {"now": time.time(), "folder": str(ev.LOCAL), "items": ev.load_outages(0), "first": first_data(),
-                "sched": self._sched_history()}
+                "sched": self._sched_history(), "weeks": self._weeks()}
+
+    @staticmethod
+    def _weeks() -> list:
+        try:
+            from . import report
+            return report.weeks_stats(ev.Settings.load().group, 8)
+        except Exception:  # noqa: BLE001
+            return []
 
     @staticmethod
     def _sched_history() -> dict:
@@ -159,7 +155,8 @@ class Api:
     def battery(self):
         pts = ev.capacity_points()
         whpp, n = ev.wh_per_pct()
-        return {"points": pts, "whpp": round(whpp, 2), "n": n, "usable_kwh": round(whpp / 10, 2)}
+        return {"points": pts, "whpp": round(whpp, 2), "n": n, "usable_kwh": round(whpp / 10, 2),
+                "health": ev.battery_health(pts), "wear_min": ev.WEAR_MIN_POINTS}
 
     # --- график отключений ---
     def schedule_get(self):

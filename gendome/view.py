@@ -35,6 +35,9 @@ class Reading:
     next_off: dt.datetime | None = None   # по графику: когда отключат
     back_at: dt.datetime | None = None    # по графику: когда дадут (идёт отключение по графику)
     margin_min: int | None = None  # без света: запас (+) или нехватка (−) минут до включения по графику
+    off_end: dt.datetime | None = None    # свет есть: когда по графику дадут свет после ближайшего отключения
+    off_soc: int | None = None            # свет есть: сколько будет заряда к отключению по графику
+    charge_margin: int | None = None      # свет есть: хватит ли этого заряда на всё отключение (+ запас, − нехватка), мин
 
 
 def watts(raw: int | None) -> int | None:
@@ -129,7 +132,12 @@ def details(regs: dict[int, int], r: Reading, updated_at: float) -> list[tuple[s
         if r.left_min:
             out.append(("Запас", f"{fmt_minutes(r.left_min)}{load}"))
         if r.next_off:
-            out.append(("По графику", f"отключение — {clock_text(r.next_off)}"))
+            out.append(("По графику", f"отключение — {clock_text(r.next_off)}"
+                        + (f"–{r.off_end:%H:%M}" if r.off_end else "")))
+        if r.off_soc is not None and r.charge_margin is not None:
+            tail = (f"хватит, запас {fmt_minutes(r.charge_margin)}" if r.charge_margin > 0
+                    else "хватит впритык" if r.charge_margin == 0 else f"не хватит {fmt_minutes(-r.charge_margin)}")
+            out.append(("К отключению", f"{r.off_soc} % — {tail}"))
     usb = sum(watts(g(k)) or 0 for k in range(99, 105))
     out.append(("Выход", f"AC {w(42)} · DC {w(106)} · USB {usb} W"))
     if (watts(g(53)) or 0) > 0:

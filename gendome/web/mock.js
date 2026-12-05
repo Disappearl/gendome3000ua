@@ -32,19 +32,25 @@
   let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, offset_x: 0 };
   const P = v => Promise.resolve(v);
   window.MOCK_API = {
-    live: () => P({ online: true, status: "", soc: 88, input_w: 0, output_w: 184, minutes: 572, charging: false, grid: false, solar_w: 0,
+    live: () => P(location.search.includes("grid") ? { online: true, status: "", soc: 62, input_w: 1400, output_w: 180, minutes: 95, charging: true, grid: true, solar_w: 0,
+      grid_v: 230, grid_hz: 50, batt_v: 53.2, batt_w: 1200, temp_batt: 30, temp_cell_lo: 29, temp_cell_hi: 32, temp_inv: 47, cell_min: 3404, cell_max: 3411, out_ac: 180, out_dc: 0, out_usb: 0, ago: 4,
+      left_min: 470, avg_w: 180, next_off: now + 0.8 * H, off_end: now + 4.8 * H, off_soc: 78, charge_margin: -15, back_at: null, margin_min: null, loads: [],
+      cells: [3404, 3406, 3405, 3411, 3407, 3405, 3406, 3408, 3404, 3405, 3407, 3409, 3406, 3405, 3404, 3406] } : { online: true, status: "", soc: 88, input_w: 0, output_w: 184, minutes: 572, charging: false, grid: false, solar_w: 0,
       grid_v: null, grid_hz: null, batt_v: 54.1, batt_w: 190, temp_batt: 30, temp_cell_lo: 29, temp_cell_hi: 32, temp_inv: 47,
       cell_min: 3404, cell_max: 3411, out_ac: 184, out_dc: 0, out_usb: 0, ago: 4, left_min: 590, avg_w: 190, next_off: null, back_at: now + 2.5 * H, margin_min: -40, loads: [{ t: now - 600, w: 900 }],
       cells: [3404, 3406, 3405, 3411, 3407, 3405, 3406, 3408, 3404, 3405, 3407, 3409, 3406, 3405, 3404, 3406] }),
     history: h => P({ now, since: now - h * H, rows: hist.filter(r => r[0] >= now - h * H), outages }),
-    outages: () => P({ now, folder: "C:\\Users\\user\\Documents\\Станция Gendome", items: outages, first: now - 11.5 * D,
+    outages: () => P({ now, folder: "C:\\Users\\user\\Documents\\Станция Gendome", items: outages, first: now - 11.5 * D, weeks: [
+      { monday: "2026-11-30", partial: true, off_s: 9.5 * H, count: 4, longest_s: 3.5 * H, plan_s: 12 * H, outside: 1, outside_s: 0.7 * H, start_delay: 4, end_delay: -12, missed: 0, planned: 3 },
+      { monday: "2026-11-23", partial: false, off_s: 21 * H, count: 9, longest_s: 4 * H, plan_s: 24 * H, outside: 0, outside_s: 0.2 * H, start_delay: 1, end_delay: 18, missed: 1, planned: 8 },
+      { monday: "2026-11-16", partial: true, off_s: 6 * H, count: 2, longest_s: 4 * H, plan_s: null, outside: 0, outside_s: 0, start_delay: null, end_delay: null, missed: 0, planned: 0 }],
       sched: Object.fromEntries([0, 1, 2, 3, 4, 5].map(i => { const x = new Date((now - i * D) * 1000); return [`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`, [[180, 420], [600, 840]]]; })) }),
     usage: () => P({ now, hours, folder: "", load_step: 300, loads: [{ start: now - 5 * H, end: now - 4.8 * H, w: 1850, wh: 370 }, { start: now - 2 * H, end: now - 1.2 * H, w: 620, wh: 496 }, { start: now - 30 * H, end: now - 29.5 * H, w: 2100, wh: 1050 }] }),
     schedule_refresh: () => P({ ok: true, days: [] }),
     settings_get: () => P({ ...S }), settings_save: d => { S = d; return P(true); },
     tg_find: () => P({ chat: "5551234", info: "Тест" }), tg_test: () => P({ ok: true, error: "" }),
     demo_toast: () => P(true), open_folder: () => P(true), pending_tab: () => P(null),
-    battery: () => P({ points: [1, 2, 3, 4, 5].map(i => ({ t: now - (6 - i) * 2 * D, used: 8 + i * 3, wh: (8 + i * 3) * (22 - i * .2), whpp: 22 - i * .2 })), whpp: 21.4, n: 5, usable_kwh: 2.14 }),
+    battery: () => P({ points: [1, 2, 3, 4, 5].map(i => ({ t: now - (6 - i) * 2 * D, used: 8 + i * 3, wh: (8 + i * 3) * (22 - i * .2), whpp: 22 - i * .2 })), whpp: 21.4, n: 5, usable_kwh: 2.14, health: { pct: 96, first_kwh: 2.16, last_kwh: 2.08, n: 5 } }),
     schedule_get: () => P({ available: true, shift: 1, source: "oem", sources: [["oem", "Одесская область (ДТЭК)"]], group: "2.1", groups: ["1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1", "4.2", "5.1", "5.2", "6.1", "6.2"], now,
       days: [{ date: "", label: "Сегодня", known: true, intervals: [[480, 720], [1110, 1350]], updated: null, text: "08:00–12:00, 18:30–22:30" },
              { date: "", label: "Завтра", known: false, intervals: null, updated: null, text: "" }] }),

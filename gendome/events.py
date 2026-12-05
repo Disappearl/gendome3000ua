@@ -115,6 +115,7 @@ class Settings:
     tg_quiet_from: int = 23
     tg_quiet_to: int = 7
     tg_monthly: bool = True       # отчёт за месяц в Telegram первого числа
+    tg_weekly: bool = True        # итоги недели в Telegram в понедельник
     sched_shift: int = 0          # часы на ПК минус время Украины: график хранится по Украине, показывается по ПК
 
     @classmethod
@@ -236,6 +237,24 @@ def load_outages(since: float = 0) -> list[dict]:
 
 
 NOTE_START_UNSEEN = "начало — при запуске полоски, могло быть раньше"
+NOTE_END_UNSEEN = "конец — после перерыва в наблюдении, свет могли дать раньше"
+
+
+def first_data() -> float | None:
+    """С какого момента есть наблюдения: первая точка истории или первый час потребления."""
+    cands = []
+    try:
+        with open(HISTORY, encoding="utf-8") as f:
+            cands.append(float(f.readline().split(",")[0]))
+    except (OSError, ValueError, IndexError):
+        pass
+    use = load_usage(0)
+    if use:
+        cands.append(use[0]["t"])
+    outs = load_outages(0)
+    if outs:
+        cands.append(outs[0]["start"])
+    return min(cands) if cands else None
 
 
 def capacity_points() -> list[dict]:
@@ -257,6 +276,38 @@ def capacity_points() -> list[dict]:
         if 8 <= whpp <= 45:                    # иначе это ошибка замера, а не батарея
             out.append({"t": o["end"], "used": used, "wh": round(o["kwh"] * 1000), "whpp": round(whpp, 2)})
     return out
+
+
+WEAR_MIN_POINTS = 6                   # меньше замеров — о здоровье батареи не судим
+WEAR_WARN = (80, 70, 60)              # пороги «ёмкость упала до N % от первых замеров» — по разу на каждый
+
+
+def battery_health(pts: list[dict] | None = None) -> dict | None:
+    """Ёмкость сейчас против первых замеров: медиана трёх последних к медиане трёх первых.
+
+    {"pct", "first_kwh", "last_kwh", "n"}; None — замеров меньше четырёх. Медиана, а не среднее: отдельный
+    замер гуляет от нагрузки (при малой нагрузке инвертор тратит заметную долю на себя) и от холода.
+    """
+    pts = capacity_points() if pts is None else pts
+    if len(pts) < 4:
+        return None
+
+    def med(vals):
+        vals = sorted(vals)
+        return vals[len(vals) // 2]
+    first, last = med([p["whpp"] for p in pts[:3]]), med([p["whpp"] for p in pts[-3:]])
+    return {"pct": round(last / first * 100), "first_kwh": round(first / 10, 2), "last_kwh": round(last / 10, 2),
+            "n": len(pts)}
+
+
+def wear_level(pts: list[dict] | None = None) -> int | None:
+    """Самый низкий пройденный порог износа (80/70/60) или None — по достаточному числу замеров."""
+    pts = capacity_points() if pts is None else pts
+    h = battery_health(pts) if len(pts) >= WEAR_MIN_POINTS else None
+    if not h:
+        return None
+    passed = [w for w in WEAR_WARN if h["pct"] < w]
+    return min(passed) if passed else None
 
 
 def wh_per_pct() -> tuple[float, int]:
@@ -550,7 +601,7 @@ class Tracker:
         if not seen_start:
             notes.append(NOTE_START_UNSEEN)
         if not seen_end:
-            notes.append("конец — после перерыва в наблюдении, свет могли дать раньше")
+            notes.append(NOTE_END_UNSEEN)
         elif gaps:
             notes.append("были перерывы в наблюдении")
         self._journal("out", [
@@ -617,6 +668,26 @@ class Tracker:
         if soc is None or not avg or avg < 5:
             return None
         return round(soc * self.whpp / avg * 60)
+
+    def charge_plan(self, soc: int | None, charging: bool, to_full: int | None, minutes_to_off: float,
+                    off_minutes: float) -> tuple[int, int] | None:
+        """Свет есть, впереди отключение по графику: (заряд к его началу, %; запас (+) или нехватка (−) минут
+        на всё отключение при нынешней средней нагрузке). None — посчитать не из чего.
+
+        to_full — сколько минут до 100 % по словам станции (только когда она заряжается).
+        """
+        if soc is None or minutes_to_off < 0:
+            return None
+        if soc >= 100:
+            at_off = 100
+        elif charging and to_full:
+            at_off = min(100, round(soc + (100 - soc) * minutes_to_off / to_full))
+        else:
+            at_off = soc
+        hold = self.left_minutes(at_off)
+        if hold is None:
+            return None
+        return at_off, round(hold - off_minutes)
 
     # --- тревоги самой станции ---
     def _hold(self, key: str, bad: bool, now: float, hold: float, cooldown: float) -> bool:

@@ -36,7 +36,7 @@ def _error(e: Exception) -> str:
 
 
 # Кнопки под полем ввода: то же, что команды, только нажимать удобнее.
-BUTTONS = [["🔋 Статус", "📅 График"], ["📊 Сегодня", "📈 Заряд за сутки"], ["🗓 Месяц", "🔌 Включения"]]
+BUTTONS = [["🔋 Статус", "📅 График"], ["📊 Сегодня", "📈 Заряд за сутки"], ["📆 Неделя", "🗓 Месяц", "🔌 Включения"]]
 KEYBOARD = json.dumps({"keyboard": BUTTONS, "resize_keyboard": True, "is_persistent": True}, ensure_ascii=False)
 
 

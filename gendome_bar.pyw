@@ -213,6 +213,8 @@ class Bar:
         self.sched_data: dict = {"days": {}}
         self.sched_mtime = -1.0
         self._sched_warned = None
+        self._charge_warned = None        # на какое отключение уже сказали «не успеет зарядиться»
+        self._charge_since = None
         self._tg_pending = None           # разобранный график, для которого ждём «сегодня или завтра»
         self._sched_snap = None           # (группа, {дата: отрезки}) — чтобы заметить, что график изменился
         self._margin_state = None         # что уже сказали про «хватит ли до включения» в этом отключении
@@ -403,8 +405,10 @@ class Bar:
                 self.dump_regs(r)
                 self.schedule_warning(r)
                 self.margin_warning(r)
+                self.charge_warning(r)
                 self.daily_summary()
                 self.monthly_summary()
+                self.weekly_summary()
                 if self.hovering:
                     self.show_tooltip(r)
                 self.schedule_fetch()
@@ -447,6 +451,15 @@ class Bar:
                         r.margin_min = round(r.left_min - (r.back_at - now).total_seconds() / 60)
                 else:
                     r.next_off = self.sched.next_off(group, now, self.sched_data)
+                    if r.next_off:
+                        cur = self.sched.current_off(group, r.next_off + dt.timedelta(minutes=1), self.sched_data)
+                        r.off_end = cur[1] if cur else None
+                    if r.next_off and r.off_end:
+                        plan = self.tracker.charge_plan(
+                            r.soc, r.charging, r.minutes, (r.next_off - now).total_seconds() / 60,
+                            (r.off_end - r.next_off).total_seconds() / 60)
+                        if plan:
+                            r.off_soc, r.charge_margin = plan
             except Exception:  # noqa: BLE001
                 logging.exception("schedule")
         return r
@@ -564,6 +577,58 @@ class Bar:
             self.notify("Заряда снова хватает", f"До включения в {r.back_at:%H:%M} хватит, запас "
                         f"{report.fmt_minutes(r.margin_min)}.", self.ui.GREEN, "battery", "✅", warn=False)
 
+    def charge_warning(self, r: Reading) -> None:
+        """Свет есть: один раз на каждое отключение по графику сказать, если к нему не успеет набраться
+        заряд на всё отключение. Считаем за 4 часа до него; нехватка должна продержаться 3 минуты."""
+        if r.grid is not True or not r.next_off or r.charge_margin is None or r.off_soc is None:
+            self._charge_since = None
+            return
+        left = (r.next_off - dt.datetime.now()).total_seconds() / 60
+        if not 0 < left <= 240 or self._charge_warned == r.next_off or r.charge_margin >= 0:
+            self._charge_since = None
+            return
+        now = time.time()
+        if self._charge_since is None:
+            self._charge_since = now
+        if now - self._charge_since < 180:
+            return
+        self._charge_warned, self._charge_since = r.next_off, None
+        end = r.next_off + dt.timedelta(minutes=r.charge_margin + (r.off_end - r.next_off).total_seconds() / 60)
+        logging.info("charge warning: %s%% by %s, short %s min", r.off_soc, r.next_off, -r.charge_margin)
+        self.notify("Не успеет зарядиться",
+                    f"По графику свет выключат в {r.next_off:%H:%M} до {r.off_end:%H:%M}. К этому времени будет "
+                    f"около {r.off_soc} % — при нагрузке {r.avg_w} W хватит до {end:%H:%M}, на "
+                    f"{report.fmt_minutes(-r.charge_margin)} меньше нужного.", self.ui.AMBER, "battery", "🔌",
+                    seconds=None)
+
+    def weekly_summary(self) -> None:
+        """Итоги прошлой недели в Telegram — в понедельник (или позже, если ПК был выключен), после 10 утра."""
+        s = self.settings
+        if not (s.tg and s.tg_weekly and s.tg_token and s.tg_chat):
+            return
+        now = dt.datetime.now()
+        if now.weekday() == 0 and now.hour < 10:
+            return
+        prev = report.week_start(now.date()) - dt.timedelta(days=7)
+        mark = ROOT / "data" / "weekly_sent.txt"
+        try:
+            seen = mark.read_text(encoding="utf-8").strip()
+        except OSError:
+            seen = None
+        if seen == prev.isoformat():
+            return
+        try:
+            mark.write_text(prev.isoformat(), encoding="utf-8")
+        except OSError:
+            return
+        if seen is None:                              # первый запуск — прошлую неделю программа не видела
+            return
+        st = report.week_stats(prev, s.group)
+        if not st:
+            return
+        before = report.week_stats(prev - dt.timedelta(days=7), s.group)
+        tg.send_async(s.tg_token, s.tg_chat, "📆 " + report.week_text(st, before), silent=self.quiet_now())
+
     def monthly_summary(self) -> None:
         """Отчёт за прошлый месяц в Telegram — первого числа (или позже, если ПК был выключен), после 10 утра."""
         s = self.settings
@@ -648,7 +713,7 @@ class Bar:
             res, self._tg_pending = self._tg_pending, None
             day = dt.date.today() + dt.timedelta(days=cmd == "завтра")
             return self.save_schedule(res, day.isoformat())
-        cmd = cmd.lstrip("🔋📅📊📈🗓🔌 ").strip()
+        cmd = cmd.lstrip("🔋📅📊📈🗓🔌📆 ").strip()
         if cmd in ("/start", "/help", "помощь"):
             return "Привет! Я слежу за станцией. " + report.HELP
         if cmd in ("/graph", "заряд за сутки", "график заряда"):
@@ -657,6 +722,13 @@ class Bar:
         if cmd in ("/month", "месяц"):
             today = dt.date.today()
             return report.month_text(today.year, today.month, float(s.tariff), partial=True)
+        if cmd in ("/week", "неделя"):
+            mon = report.week_start(dt.date.today())
+            cur, prev = report.week_stats(mon, s.group), report.week_stats(mon - dt.timedelta(days=7), s.group)
+            parts = [report.week_text(cur, title="Эта неделя (идёт)")] if cur else []
+            if prev:
+                parts.append(report.week_text(prev, report.week_stats(mon - dt.timedelta(days=14), s.group)))
+            return "\n\n".join(parts) or "Наблюдений за неделю пока нет."
         if cmd in ("/loads", "включения"):
             return report.loads_text(dt.date.today(), self.tracker.loads.current() if self.tracker else None)
         if cmd in ("/status", "статус", "/s"):
@@ -765,6 +837,32 @@ class Bar:
                     warn=e.kind != "grid_on", important=e.kind in ("low", "alert", "hibernate"))
         if e.kind in ("grid_off", "grid_on"):
             self.run_actions(e.kind == "grid_off")
+        if e.kind == "grid_on":
+            self.wear_check()
+
+    def wear_check(self) -> None:
+        """После отключения появился новый замер ёмкости — сказать один раз, если она упала ниже 80/70/60 %
+        от первых замеров."""
+        try:
+            from gendome.events import battery_health, wear_level
+            level = wear_level()
+            mark = ROOT / "data" / "wear_warned.txt"
+            try:
+                said = int(mark.read_text(encoding="utf-8").strip() or 101)
+            except (OSError, ValueError):
+                said = 101
+            if level is None or level >= said:
+                return
+            mark.write_text(str(level), encoding="utf-8")
+            h = battery_health()
+            logging.info("battery wear: %s", h)
+            self.notify("Батарея держит меньше",
+                        f"По замерам ёмкость упала до {h['pct']} % от первых: было около {report.num(h['first_kwh'], 2)} "
+                        f"кВт·ч на полный заряд, сейчас {report.num(h['last_kwh'], 2)}. Бывает и от холода или "
+                        f"очень малой нагрузки — посмотри замеры во вкладке «Батарея».", self.ui.AMBER, "battery", "🔋",
+                        seconds=None)
+        except Exception:  # noqa: BLE001
+            logging.exception("wear")
 
     def run_actions(self, off: bool) -> None:
         """Экономия без света (режим питания, яркость, закрытие программ, своя команда) — в отдельном потоке."""
@@ -861,7 +959,9 @@ class Bar:
                          "whpp_n": self.tracker.whpp_n,
                          "margin_min": r.margin_min, "loads": self.tracker.loads.current(),
                          "next_off": r.next_off.timestamp() if r.next_off else None,
-                         "back_at": r.back_at.timestamp() if r.back_at else None}
+                         "back_at": r.back_at.timestamp() if r.back_at else None,
+                         "off_end": r.off_end.timestamp() if r.off_end else None,
+                         "off_soc": r.off_soc, "charge_margin": r.charge_margin}
             try:
                 write_atomic(ROOT / "data" / "regs.json",
                              json.dumps({"t": st.updated_at, "regs": dict(sorted(dict(st.regs).items())),

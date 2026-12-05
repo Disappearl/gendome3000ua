@@ -186,6 +186,10 @@ header { margin-bottom: 6px; }
 .ask span { flex: 1; }
 #sched-card.drag { outline: 2px dashed var(--green); outline-offset: -6px; }
 .chart.cells { height: 200px; }
+.chart.wear { height: 200px; }
+.chart .wear-line { fill: none; stroke: var(--green); stroke-width: 2; }
+.chart .wear-dot { fill: var(--green); }
+.chart .wear-ref { stroke: #ffffff30; stroke-dasharray: 4 4; }
 .select { background: #ffffff0c; border: 1px solid #ffffff12; color: var(--text); border-radius: 9px; padding: 7px 10px;
   font: inherit; outline: none; min-width: 110px; }
 .select option { background: #2b2b2b; }

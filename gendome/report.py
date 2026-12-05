@@ -11,7 +11,7 @@ MONTHS = ["января", "февраля", "марта", "апреля", "ма�
           "ноября", "декабря"]
 HELP = ("Что я умею (можно кнопками внизу):\n/status — заряд, свет, вход и выход\n/today — сводка за сегодня\n"
         "/schedule — график отключений\n/graph — заряд за сутки картинкой\n/month — отчёт за месяц\n"
-        "/loads — крупные включения за сегодня\n\nКартинку с графиком отключений просто перешли мне — запомню её.")
+        "/loads — крупные включения за сегодня\n/week — неделя: часы без света и сверка с графиком\n\nКартинку с графиком отключений просто перешли мне — запомню её.")
 MONTH_NAMES = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь",
                "ноябрь", "декабрь"]
 
@@ -31,12 +31,29 @@ def day_name(day: dt.date, today: dt.date | None = None) -> str:
     return {0: "сегодня", 1: "завтра", -1: "вчера"}.get(delta, "") or f"{day.day} {MONTHS[day.month - 1]}"
 
 
+def plural(n: int, one: str, few: str, many: str) -> str:
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
 def num(v: float, digits: int = 1) -> str:
     return f"{v:.{digits}f}".replace(".", ",")
 
 
 def money(wh: float, tariff: float) -> str:
     return f"{num(wh / 1000 * tariff, 2 if wh < 100000 else 0)} грн"
+
+
+def grid_split(rows: list[dict]) -> dict:
+    """Куда ушла энергия из сети (Вт·ч): напрямую в розетки и на зарядку батареи; потери станции —
+    сколько зарядка взяла сверх того, что батарея потом отдала (заряд-разряд, инвертор, сама станция)."""
+    grid = sum(u["grid"] for u in rows)
+    direct = sum(max(0.0, u["out"] - u["batt"]) for u in rows)
+    charge = max(0.0, grid - direct)
+    batt = sum(u["batt"] for u in rows)
+    return {"grid": grid, "direct": min(direct, grid), "charge": charge, "batt": batt, "loss": max(0.0, charge - batt)}
 
 
 def status_text(r: Reading, regs: dict, outage_start: float | None = None) -> str:
@@ -67,7 +84,12 @@ def status_text(r: Reading, regs: dict, outage_start: float | None = None) -> st
         if r.left_min:
             lines.append(f"Если свет пропадёт — хватит на {fmt_minutes(r.left_min)}")
         if r.next_off:
-            lines.append(f"По графику отключат: {clock_text(r.next_off)}")
+            lines.append(f"По графику отключат: {clock_text(r.next_off)}" + (f"–{r.off_end:%H:%M}" if r.off_end else ""))
+        if r.off_soc is not None and r.charge_margin is not None:
+            cm = r.charge_margin
+            lines.append(("✅ " if cm >= 0 else "⚠️ ") + f"К отключению будет {r.off_soc} % — "
+                         + (f"хватит, запас {fmt_minutes(cm)}" if cm > 0 else "хватит впритык" if cm == 0
+                            else f"не хватит {fmt_minutes(-cm)}"))
     return "\n".join(lines)
 
 
@@ -138,7 +160,8 @@ def month_text(year: int, month: int, tariff: float, partial: bool = False) -> s
                 days.add(d)
                 d += dt.timedelta(days=1)
     if count:
-        lines.append(f"Без света: {ev.fmt_duration(total)} за {count} отключений, в {len(days)} днях; "
+        lines.append(f"Без света: {ev.fmt_duration(total)} за {count} {plural(count, 'отключение', 'отключения', 'отключений')}, "
+                     f"в {len(days)} {plural(len(days), 'дне', 'днях', 'днях')}; "
                      f"самое долгое — {ev.fmt_duration(longest)}")
     else:
         lines.append("Отключений не было")
@@ -148,6 +171,12 @@ def month_text(year: int, month: int, tariff: float, partial: bool = False) -> s
         lines.append(f"Потреблено {num(out / 1000)} кВт·ч, из них от батареи {num(batt / 1000)}")
         if tariff > 0 and grid >= 10:
             lines.append(f"Из сети взято {num(grid / 1000)} кВт·ч ≈ {money(grid, tariff)}")
+            sp = grid_split(rows)
+            if sp["charge"] >= 100:
+                lines.append(f"Из них на зарядку и работу самой станции {num(sp['charge'] / 1000)} кВт·ч ≈ "
+                             f"{money(sp['charge'], tariff)}"
+                             + (f"; через батарею назад не вернулось ≈ {num(sp['loss'] / 1000)} кВт·ч "
+                                f"({money(sp['loss'], tariff)})" if sp["batt"] >= 100 and sp["loss"] >= 50 else ""))
     pts = [p for p in ev.capacity_points() if a <= p["t"] < b]
     if len(pts) >= 2:
         first, last = pts[0]["whpp"], pts[-1]["whpp"]
@@ -155,6 +184,135 @@ def month_text(year: int, month: int, tariff: float, partial: bool = False) -> s
                      f"(в начале месяца {num(first / 10, 2)}, замеров {len(pts)})")
     elif pts:
         lines.append(f"Ёмкость батареи: {num(pts[0]['whpp'] / 10, 2)} кВт·ч на полный заряд (один замер)")
+    return "\n".join(lines)
+
+
+def week_start(day: dt.date) -> dt.date:
+    return day - dt.timedelta(days=day.weekday())
+
+
+def _plan_spans(group: str, a: float, b: float) -> tuple[list[list[float]], set[str]]:
+    """Отключения по графику (секунды, склеены через полночь) и дни, на которые график был, — для [a, b)."""
+    from . import schedule
+    data = schedule.load()
+    spans, known = [], set()
+    d = dt.date.fromtimestamp(a) - dt.timedelta(days=1)
+    while time.mktime(d.timetuple()) < b + 86400:
+        iv = schedule.intervals(group, d, data)
+        if iv is not None:
+            known.add(d.isoformat())
+            base = time.mktime(d.timetuple())
+            spans += [[base + x * 60, base + y * 60] for x, y in iv]
+        d += dt.timedelta(days=1)
+    spans.sort()
+    merged: list[list[float]] = []
+    for s in spans:
+        if merged and s[0] - merged[-1][1] <= 60:
+            merged[-1][1] = max(merged[-1][1], s[1])
+        else:
+            merged.append(list(s))
+    return merged, known
+
+
+def week_stats(monday: dt.date, group: str = "", now: float | None = None) -> dict | None:
+    """Неделя с понедельника: сколько не было света и как это сходится с графиком. None — наблюдений ещё не было."""
+    now = now or time.time()
+    a = time.mktime(monday.timetuple())
+    b = time.mktime((monday + dt.timedelta(days=7)).timetuple())
+    first = ev.first_data()
+    if first is None or first >= b or a > now:
+        return None
+    lo, hi = max(a, first), min(b, now)
+    outs = [o for o in ev.load_outages(lo) if o["start"] < hi and (o["end"] or now) > lo]
+    off = [(max(o["start"], lo), min(o["end"] or now, hi), o) for o in outs]
+    off = [x for x in off if x[1] > x[0]]
+    st = {"monday": monday.isoformat(), "partial": lo > a or hi < b, "off_s": sum(e - s for s, e, _ in off),
+          "count": len(off), "longest_s": max((e - s for s, e, _ in off), default=0), "plan_s": None,
+          "outside": 0, "outside_s": 0, "start_delay": None, "end_delay": None, "missed": 0, "planned": 0}
+    if not group:
+        return st
+    try:
+        plans, known = _plan_spans(group, a, b)
+    except Exception:  # noqa: BLE001
+        return st
+    day_of = lambda t: dt.date.fromtimestamp(t).isoformat()  # noqa: E731
+    if not any(day_of(t) in known for t in range(int(lo), int(hi), 3600)):
+        return st                                   # на эти дни графика нет — сверять не с чем
+    st["plan_s"] = sum(max(0.0, min(p[1], hi) - max(p[0], lo)) for p in plans)
+    starts, ends, hit = [], [], set()
+    for s, e, o in off:
+        if day_of(o["start"]) not in known:
+            continue
+        over = [i for i, p in enumerate(plans) if min(e, p[1]) - max(s, p[0]) > 0]
+        inside = sum(max(0.0, min(e, plans[i][1]) - max(s, plans[i][0])) for i in over)
+        st["outside_s"] += max(0.0, (e - s) - inside)
+        if not over:
+            st["outside"] += 1
+            continue
+        p = plans[over[0]]
+        hit.update(over)
+        note = o.get("note") or ""
+        if o["start"] >= lo and abs(o["start"] - p[0]) <= 2 * 3600 and ev.NOTE_START_UNSEEN not in note:
+            starts.append((o["start"] - p[0]) / 60)
+        if o["end"] and abs(o["end"] - p[1]) <= 2 * 3600 and ev.NOTE_END_UNSEEN not in note:
+            ends.append((o["end"] - p[1]) / 60)
+    # «обещали, но свет был» — только если полоска в это время видела свет (ПК был включён)
+    lit = [t for t, *_r, g in ev.load_history(lo) if g and t < hi]
+    for i, p in enumerate(plans):
+        if p[0] >= lo and p[1] <= hi and day_of(p[0]) in known:
+            st["planned"] += 1
+            if i not in hit and sum(p[0] <= t < p[1] for t in lit) * 60 >= (p[1] - p[0]) / 2:
+                st["missed"] += 1
+    st["start_delay"] = round(sum(starts) / len(starts)) if starts else None
+    st["end_delay"] = round(sum(ends) / len(ends)) if ends else None
+    return st
+
+
+def weeks_stats(group: str = "", n: int = 8) -> list[dict]:
+    """Последние n недель, свежая первой; недели до начала наблюдений пропускаются."""
+    mon = week_start(dt.date.today())
+    out = []
+    for i in range(n):
+        st = week_stats(mon - dt.timedelta(days=7 * i), group)
+        if st is None:
+            break
+        out.append(st)
+    return out
+
+
+def _delay(v: int | None, what: str) -> str:
+    if v is None:
+        return ""
+    return f"{what} " + ("минута в минуту" if abs(v) < 2 else f"в среднем на {abs(v)} мин {'позже' if v > 0 else 'раньше'}")
+
+
+def week_text(st: dict, prev: dict | None = None, title: str = "") -> str:
+    """Неделя одним сообщением."""
+    mon = dt.date.fromisoformat(st["monday"])
+    sun = mon + dt.timedelta(days=6)
+    head = title or f"Неделя {mon:%d.%m}–{sun:%d.%m}"
+    lines = [head + (" (не целиком)" if st["partial"] and not title else "")]
+    if st["count"]:
+        line = f"Без света: {ev.fmt_duration(st['off_s'])}, отключений {st['count']}, самое долгое — " \
+               f"{ev.fmt_duration(st['longest_s'])}"
+        if prev and not prev["partial"] and not st["partial"]:
+            diff = st["off_s"] - prev["off_s"]
+            if abs(diff) >= 1800:
+                line += f" ({'на ' + ev.fmt_duration(abs(diff)) + (' больше' if diff > 0 else ' меньше')}, чем неделей раньше)"
+        lines.append(line)
+    else:
+        lines.append("Отключений не было")
+    if st["plan_s"] is not None:
+        lines.append(f"По графику должны были отключить на {ev.fmt_duration(st['plan_s'])}" if st["plan_s"]
+                     else "По графику отключений не было")
+        parts = [x for x in (_delay(st["start_delay"], "выключали"), _delay(st["end_delay"], "включали")) if x]
+        if parts:
+            lines.append(", ".join(parts).capitalize())
+        if st["outside"] or st["outside_s"] >= 600:
+            lines.append(f"Вне графика: {ev.fmt_duration(st['outside_s'])}"
+                         + (f" (отключений целиком вне графика — {st['outside']})" if st["outside"] else ""))
+        if st["missed"]:
+            lines.append(f"По графику обещали отключить, но свет был: {st['missed']} из {st['planned']}")
     return "\n".join(lines)
 
 
