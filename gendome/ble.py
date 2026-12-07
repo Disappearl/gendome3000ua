@@ -13,6 +13,7 @@ from .protocol import NAME_PREFIX, NOTIFY_UUID, Assembler, parse_registers
 
 log = logging.getLogger(__name__)
 SILENCE_SEC = 45        # столько без посылок в одном подключении — переподключаемся
+PAUSED = "Отключено от станции — к ней можно подключиться с телефона"
 NO_DATA_HINT = ("Станция на связи, но не присылает данные. Открой приложение Gendome на телефоне, "
                 "дождись показаний и закрой его — после этого данные пойдут сюда")
 
@@ -43,6 +44,7 @@ class Station:
         self._kick = asyncio.Event()
         self._memorized: str | None = None
         self.no_data = 0               # подряд подключений без показаний
+        self.paused = False            # отключились сами: станцию не ищем и не держим
 
     def _recall(self) -> str | None:
         try:
@@ -83,6 +85,15 @@ class Station:
         self._stop.set()
         self._kick.set()
 
+    def pause(self, on: bool) -> None:
+        """Отключиться от станции (и не подключаться, пока не попросят) или подключиться снова."""
+        if on == self.paused:
+            return
+        self.paused = on
+        self.regs.clear()
+        self.updated_at = 0.0
+        self._kick.set()
+
     def kick(self, forget: bool = False) -> None:
         """Разорвать текущее подключение и подключиться заново (вызывать из петли asyncio)."""
         if forget:
@@ -102,7 +113,13 @@ class Station:
             kicked = False
             try:
                 self._kick.clear()
+                if self.paused:
+                    self.on_status(PAUSED)
+                    await self._kick.wait()           # ждём «подключиться» или выход
+                    continue
                 addr = await self._find()
+                if self.paused or self._stop.is_set():
+                    continue
                 if addr is None:
                     self.on_status("Станция не найдена — включён ли Bluetooth на станции и на ПК?")
                     await self._sleep(10)

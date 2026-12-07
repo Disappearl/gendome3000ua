@@ -40,6 +40,10 @@ nav a.on::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 
 .conn .dot, .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
 .conn.ok .dot { background: var(--green); box-shadow: 0 0 0 3px #5ed68226; }
 .conn.bad .dot { background: var(--red); }
+.conn.paused .dot { background: var(--amber, #ffb84d); }
+.conn-btn { margin-top: 6px; padding: 7px 12px; border-radius: 10px; border: 1px solid #ffffff14; background: transparent;
+  color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.conn-btn:hover { background: #ffffff0d; color: var(--text, #eee); }
 
 /* основное */
 main { flex: 1; overflow-y: auto; padding: 30px 34px 40px; scroll-behavior: smooth; }

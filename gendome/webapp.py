@@ -37,7 +37,8 @@ def live_snapshot() -> dict:
         extra = raw.get("extra") or {}
     except (OSError, ValueError, KeyError, AttributeError):
         regs, t = {}, 0.0
-    r = reading_from(regs, t, "нет данных от полоски")
+    paused = bool(ev.Settings.load().ble_off)
+    r = reading_from(regs, t, "Отключено от станции" if paused else "нет данных от полоски")
     if not r.online:
         extra = {}
     g = regs.get
@@ -48,7 +49,7 @@ def live_snapshot() -> dict:
         return None if v is None else round(v / 10, 1)
 
     return {
-        "online": r.online, "status": r.status, "soc": r.soc, "input_w": r.input_w, "output_w": r.output_w,
+        "online": r.online and not paused, "paused": paused, "status": r.status, "soc": r.soc, "input_w": r.input_w, "output_w": r.output_w,
         "minutes": r.minutes, "charging": r.charging, "grid": r.grid, "solar_w": r.solar_w,
         "grid_v": round(g(380) / 100) if g(380) else None, "grid_hz": g(381) or None,
         "batt_v": round(g(83) / 100, 1) if g(83) else None, "batt_w": watts(g(82)),
@@ -126,6 +127,13 @@ class Api:
     def settings_get(self):
         from dataclasses import asdict
         return asdict(ev.Settings.load())
+
+    def ble_set(self, off):
+        """Отключиться от станции / подключиться снова (полоска заметит настройку и сделает это сама)."""
+        cur = ev.Settings.try_load() or ev.Settings()
+        cur.ble_off = bool(off)
+        cur.save()
+        return cur.ble_off
 
     def settings_save(self, data):
         cur = ev.Settings.try_load() or ev.Settings()

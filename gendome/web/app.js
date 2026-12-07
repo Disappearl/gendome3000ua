@@ -56,7 +56,10 @@ let LIVE = {};
 async function refreshLive() {
   const d = await API.live();
   const conn = $("#conn");
-  conn.className = "conn " + (d.online ? "ok" : "bad");
+  conn.className = "conn " + (d.paused ? "paused" : d.online ? "ok" : "bad");
+  const cb = $("#conn-btn");
+  cb.textContent = d.paused ? "Подключиться к станции" : "Отключиться от станции";
+  cb.onclick = async () => { cb.disabled = true; await API.ble_set(!d.paused); S.ble_off = !d.paused; cb.disabled = false; refreshLive && refreshLive(); };
   $("#conn-text").textContent = d.online ? (d.ago != null && d.ago > 30 ? `Обновлено ${d.ago} с назад` : "Станция на связи") : (d.status || "Нет связи");
   const hero = $(".hero");
   const soc = d.soc ?? 0;
@@ -535,11 +538,20 @@ async function loadUsage() {
 }
 
 // ---------------------------------------------------------------- настройки
-let S = {}, saveTimer = null;
+let S = {}, S0 = {}, saveTimer = null;
 function saved() { const t = $("#saved"); t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1400); }
-function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(async () => { await API.settings_save(S); saved(); }, 350); }
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const diff = {};
+    for (const k in S) if (JSON.stringify(S[k]) !== JSON.stringify(S0[k])) diff[k] = S[k];
+    if (Object.keys(diff).length) { await API.settings_save(diff); Object.assign(S0, JSON.parse(JSON.stringify(diff))); }
+    saved();
+  }, 350);
+}
 async function loadSettings() {
   S = await API.settings_get();
+  S0 = JSON.parse(JSON.stringify(S));
   $$("[data-k].switch").forEach(c => { c.checked = !!S[c.dataset.k]; c.onchange = () => { S[c.dataset.k] = c.checked; scheduleSave(); }; });
   $$(".stepper").forEach(st => {
     const k = st.dataset.k, mn = +st.dataset.min, mx = +st.dataset.max, step = +st.dataset.step, unit = st.dataset.unit;

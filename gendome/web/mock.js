@@ -47,7 +47,7 @@
       sched: Object.fromEntries([0, 1, 2, 3, 4, 5].map(i => { const x = new Date((now - i * D) * 1000); return [`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`, [[180, 420], [600, 840]]]; })) }),
     usage: () => P({ now, hours, folder: "", load_step: 300, loads: [{ start: now - 5 * H, end: now - 4.8 * H, w: 1850, wh: 370 }, { start: now - 2 * H, end: now - 1.2 * H, w: 620, wh: 496 }, { start: now - 30 * H, end: now - 29.5 * H, w: 2100, wh: 1050 }] }),
     schedule_refresh: () => P({ ok: true, days: [] }),
-    settings_get: () => P({ ...S }), settings_save: d => { S = d; return P(true); },
+    settings_get: () => P({ ...S }), settings_save: d => { S = { ...S, ...d }; return P(true); }, ble_set: off => { S.ble_off = !!off; return P(S.ble_off); },
     tg_find: () => P({ chat: "5551234", info: "Тест" }), tg_test: () => P({ ok: true, error: "" }),
     demo_toast: () => P(true), open_folder: () => P(true), pending_tab: () => P(null),
     battery: () => P({ points: [1, 2, 3, 4, 5].map(i => ({ t: now - (6 - i) * 2 * D, used: 8 + i * 3, wh: (8 + i * 3) * (22 - i * .2), whpp: 22 - i * .2 })), whpp: 21.4, n: 5, usable_kwh: 2.14, health: { pct: 96, first_kwh: 2.16, last_kwh: 2.08, n: 5 } }),

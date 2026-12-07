@@ -135,6 +135,12 @@ class BleThread(threading.Thread):
         if self.loop:
             self.loop.call_soon_threadsafe(self.station.stop)
 
+    def set_paused(self, on: bool) -> None:
+        if self.loop:
+            self.loop.call_soon_threadsafe(self.station.pause, on)
+        else:
+            self.station.paused = on
+
     def reconnect(self) -> None:
         """Разорвать связь и искать станцию заново (в том числе другую, если станцию сменили)."""
         self.status = "Переподключение…"
@@ -184,6 +190,7 @@ class Bar:
         self.menu.add_command(label="Потребление", command=lambda: self.open_window("usage"))
         self.menu.add_command(label="Настройки", command=lambda: self.open_window("settings"))
         self.menu.add_separator()
+        self.menu.add_command(label="Отключиться от станции", command=self.toggle_pause)
         self.menu.add_command(label="Переподключить", command=self.reconnect)
         self.menu.add_command(label="Закрыть полоску", command=self.quit)
         self.label.bind("<Button-3>", self.popup)
@@ -813,8 +820,11 @@ class Bar:
         m = self._settings_mtime()
         if m != self.settings_mtime:
             self.settings_mtime = m
+            was_off = self.settings.ble_off
             self.settings = Settings.load(fallback=self.settings)   # не прочиталось — остаёмся на прежних
             logging.info("settings reloaded")
+            if self.settings.ble_off != was_off:
+                self.apply_pause()
             self.place()
         if self.sched:
             try:
@@ -1004,6 +1014,10 @@ class Bar:
                 logging.warning("regs.json: %s", e)
 
     def popup(self, e) -> None:
+        off = self.settings.ble_off
+        self.menu.entryconfigure(self.menu.index("Переподключить") - 1,
+                                 label="Подключиться к станции" if off else "Отключиться от станции")
+        self.menu.entryconfigure(self.menu.index("Переподключить"), state="disabled" if off else "normal")
         try:
             self.menu.tk_popup(e.x_root, e.y_root)
         finally:
@@ -1012,6 +1026,20 @@ class Bar:
     def reconnect(self) -> None:
         if self.ble:
             self.ble.reconnect()
+
+    def toggle_pause(self) -> None:
+        """Отключиться от станции (чтобы подключился телефон) или подключиться снова; запоминается в настройках."""
+        s = Settings.load(fallback=self.settings)
+        s.ble_off = not self.settings.ble_off
+        s.save()
+        self.settings = s
+        self.settings_mtime = self._settings_mtime()
+        self.apply_pause()
+
+    def apply_pause(self) -> None:
+        if self.ble:
+            logging.info("ble %s by user", "paused" if self.settings.ble_off else "resumed")
+            self.ble.set_paused(self.settings.ble_off)
 
     def quit(self) -> None:
         try:
