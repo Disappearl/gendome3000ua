@@ -108,7 +108,7 @@ def day_text(day: dt.date, tariff: float) -> str:
         total = sum(e - s for s, e, _ in spans)
         parts = ", ".join(time.strftime("%H:%M", time.localtime(s)) + "–" +
                           ("сейчас" if live else time.strftime("%H:%M", time.localtime(e))) for s, e, live in spans[:8])
-        lines = [f"{head}: света не было {ev.fmt_duration(total)} ({len(spans)} раз: {parts})"]
+        lines = [f"{head}: света не было {ev.fmt_duration(total)} ({len(spans)} {plural(len(spans), 'раз', 'раза', 'раз')}: {parts})"]
     else:
         lines = [f"{head}: отключений не было"]
     rows = [u for u in ev.load_usage(a) if u["t"] < b]
