@@ -30,6 +30,8 @@ CONFIRM_SEC = 15                  # смена «свет есть/нет» — 
 MAX_GAP = 90                      # дольше без посылок — энергию за пропуск не считаем
 GAP_SHARE = 0.02                  # пропусков меньше 2 % отключения — на замер ёмкости почти не влияют
 OBS_GAP = 180                     # дольше без посылок — «не наблюдали» (сон, гибернация, полоска не работала)
+HOLE_MIN = 20 * 60                # ПК не видел станцию дольше — что было в это время, берём из графика
+NOTE_BY_SCHEDULE = "ПК не видел станцию — время по графику"
 QUEUE_MAX = 2000                  # строк журнала, ждущих записи (файл открыт в Excel)
 AVG_SEC = 900                     # средняя нагрузка для прогноза — за последние 15 минут
 RATED_W = 3000                    # номинал выхода Home 3000
@@ -237,6 +239,91 @@ def load_outages(since: float = 0) -> list[dict]:
     except (KeyError, TypeError, ValueError):
         pass
     return out
+
+
+def scheduled_offs(group: str, a: float, b: float) -> list[tuple[float, float]] | None:
+    """Отключения по графику группы внутри [a, b] (метки времени ПК). None — графика на эти дни нет."""
+    if not group:
+        return None
+    import datetime as _dt
+    try:
+        from . import schedule
+    except Exception:  # noqa: BLE001
+        return None
+    data = schedule.load()
+    out: list[tuple[float, float]] = []
+    day = _dt.date.fromtimestamp(a)
+    while True:
+        mid = time.mktime(day.timetuple())
+        if mid >= b:
+            break
+        iv = schedule.intervals(group, day, data)
+        if iv is None:
+            return None
+        for s, e in iv:
+            s, e = max(a, mid + s * 60), min(b, mid + e * 60)
+            if e > s:
+                if out and s - out[-1][1] <= 60:
+                    out[-1] = (out[-1][0], e)
+                else:
+                    out.append((s, e))
+        day += _dt.timedelta(days=1)
+    return out
+
+
+def split_outage(start: float, end: float, wh_total: float | None, holes: list, offs) -> list[dict]:
+    """Отключение с перерывами в наблюдении → отключения по графику.
+
+    holes — [начало, конец, энергия к началу перерыва] (перерыв может быть и до start: тогда свет пропал,
+    пока ПК был выключен); offs(a, b) — отключения по графику внутри [a, b] или None (графика нет — считаем,
+    что света не было весь перерыв, как раньше).
+    Возвращает куски {start, end, wh, seen_start, seen_end, sched, unknown} по порядку.
+    """
+    parts: list[tuple[float, float, str]] = []      # (от, до, obs | sched | unk)
+    wh_at = {start: 0.0, end: wh_total}
+    cur = start
+    for a, b, w in sorted(holes):
+        if b <= start + 1:                            # перерыв до начала: свет пропал, пока не смотрели
+            spans = offs(a, start)
+            if spans and start - spans[-1][1] <= 60:
+                parts.append((spans[-1][0], start, "sched"))
+                spans = spans[:-1]
+            parts.extend((s, e, "sched") for s, e in spans or [])
+            continue
+        a, b = max(a, start), min(b, end)
+        if b <= a:
+            continue
+        if a > cur:
+            parts.append((cur, a, "obs"))
+        wh_at[a] = wh_at[b] = w
+        spans = offs(a, b)
+        if spans is None:
+            parts.append((a, b, "unk"))
+        else:
+            parts.extend((s, e, "sched") for s, e in spans)
+        cur = max(cur, b)
+    if end > cur:
+        parts.append((cur, end, "obs"))
+    parts.sort()
+    pieces: list[dict] = []
+    for s, e, kind in parts:
+        if pieces and s - pieces[-1]["end"] <= 60:
+            p = pieces[-1]
+            p["end"] = max(p["end"], e)
+        else:
+            p = {"start": s, "end": e, "wh": None, "sched": False, "unknown": False}
+            pieces.append(p)
+        if kind == "obs":
+            x, y = wh_at.get(s), wh_at.get(e)
+            if x is not None and y is not None:
+                p["wh"] = (p["wh"] or 0.0) + max(0.0, y - x)
+        p["sched"] |= kind == "sched"
+        p["unknown"] |= kind == "unk"
+    pieces = [p for p in pieces if p["end"] - p["start"] >= 60]
+    for p in pieces:
+        p["seen_start"] = abs(p["start"] - start) < 1
+        p["seen_end"] = abs(p["end"] - end) < 1
+    return pieces
 
 
 NOTE_START_UNSEEN = "начало — при запуске полоски, могло быть раньше"
@@ -503,6 +590,9 @@ class Tracker:
         self.hib_done = False
         self._power: deque = deque()      # (время, выход Вт) за последние 15 минут — для прогноза
         self._pending_wh = 0.0            # энергия, ушедшая, пока «света нет» ждало подтверждения
+        self._pending_from: float | None = None   # смена замечена после перерыва — с какого момента не видели
+        self._gap_from: float | None = None
+        self._group = ""
         self._al: dict = {}               # состояние тревог
         self.loads = LoadWatch()          # крупные включения нагрузки
         self._load_state()
@@ -598,9 +688,10 @@ class Tracker:
                 self.whpp, self.whpp_n = wh_per_pct()
         self._warned = False
 
-    def _write_outage(self, start, end, soc_s, soc_e, wh, seen_start=True, seen_end=True, gaps=False) -> None:
+    def _write_outage(self, start, end, soc_s, soc_e, wh, seen_start=True, seen_end=True, gaps=False,
+                      extra: str = "") -> None:
         used = soc_s - soc_e if soc_s is not None and soc_e is not None and soc_s >= soc_e else ""
-        notes = []
+        notes = [extra] if extra else []
         if not seen_start:
             notes.append(NOTE_START_UNSEEN)
         if not seen_end:
@@ -769,6 +860,10 @@ class Tracker:
         self._now = now
         dt = data_time - self._last_data if self._last_data else 0
         gap = bool(self._seen) and now - self._seen > OBS_GAP
+        self._group = s.group
+        self._gap_from = self._seen if gap else None
+        if self.outage is not None and self._seen and now - self._seen >= HOLE_MIN:   # ПК не видел станцию
+            self.outage.setdefault("holes", []).append([self._seen, now, float(self.outage.get("wh") or 0)])
         if not self._last_data and self._seen and self.outage is not None and now - self._seen > MAX_GAP:
             self.outage["gap_s"] = self.outage.get("gap_s", 0) + now - self._seen   # полоску перезапускали
         self._last_data = data_time
@@ -803,6 +898,7 @@ class Tracker:
             return []
         if g != self._pending:                     # новое состояние — засекаем, когда увидели впервые
             self._pending, self._pending_t, self._pending_gap, self._pending_soc = g, now, gap, r.soc
+            self._pending_from = self._gap_from
             self._pending_wh = 0.0
         if now - self._pending_t < CONFIRM_SEC:
             return []
@@ -814,14 +910,37 @@ class Tracker:
         if g is False:
             self.outage = {"start": t0, "soc_start": soc0 if soc0 is not None else r.soc, "wh": self._pending_wh,
                            "seen_start": not first and not was_gap}
+            if was_gap and self._pending_from and t0 - self._pending_from >= HOLE_MIN:
+                self.outage["holes"] = [[self._pending_from, t0, 0.0]]     # свет пропал, пока ПК не смотрел
             self.low_sent = self.hib_done = False
             return [] if first else [Event("grid_off", r.soc, self.left_minutes(r.soc) or r.minutes)]
         if first:
             return []
         o = self.outage or {"start": t0, "soc_start": r.soc}
         soc_s = o.get("soc_start")
-        self._write_outage(o["start"], t0, soc_s, r.soc, o.get("wh"), o.get("seen_start", True), not was_gap,
-                           bool(o.get("gaps")) or o.get("gap_s", 0) > GAP_SHARE * max(1.0, t0 - o["start"]))
+        holes = list(o.get("holes") or [])
+        if was_gap and self._pending_from and t0 - self._pending_from >= HOLE_MIN \
+                and not any(abs(h[1] - t0) < 1 for h in holes):
+            holes.append([max(self._pending_from, o["start"]), t0, float(o.get("wh") or 0)])
+        pieces = None
+        if holes:
+            try:
+                pieces = split_outage(o["start"], t0, o.get("wh"), holes,
+                                      lambda a, b: scheduled_offs(self._group, a, b))
+            except Exception:  # noqa: BLE001 — не вышло — пишем как раньше, одним куском
+                log.exception("split outage")
+        if pieces and any(p["sched"] for p in pieces):
+            log.info("outage split by schedule into %d", len(pieces))
+            for p in pieces:
+                first_p, last_p = p["seen_start"], p["seen_end"]
+                self._write_outage(p["start"], p["end"], soc_s if first_p else None, r.soc if last_p else None,
+                                   p["wh"], first_p and o.get("seen_start", True), last_p and not was_gap,
+                                   p["unknown"], NOTE_BY_SCHEDULE if p["sched"] else "")
+            o = {"start": pieces[-1]["start"], "soc_start": soc_s if pieces[-1]["seen_start"] else None}
+            soc_s = o["soc_start"]
+        else:
+            self._write_outage(o["start"], t0, soc_s, r.soc, o.get("wh"), o.get("seen_start", True), not was_gap,
+                               bool(o.get("gaps")) or o.get("gap_s", 0) > GAP_SHARE * max(1.0, t0 - o["start"]))
         self.outage = None
         self.low_sent = self.hib_done = False
         used = soc_s - r.soc if (soc_s is not None and r.soc is not None and soc_s >= r.soc) else None
