@@ -385,7 +385,7 @@ def week_stats(monday: dt.date, group: str = "", now: float | None = None) -> di
         if o["end"] and abs(o["end"] - p[1]) <= 2 * 3600 and ev.NOTE_END_UNSEEN not in note:
             ends.append((o["end"] - p[1]) / 60)
     # «обещали, но свет был» — только если полоска в это время видела свет (ПК был включён)
-    lit = [t for t, *_r, g in ev.load_history(lo) if g and t < hi]
+    lit = [t for t, _s, _i, _o, g, *_v in ev.load_history(lo) if g and t < hi]
     for i, p in enumerate(plans):
         if p[0] >= lo and p[1] <= hi and day_of(p[0]) in known:
             st["planned"] += 1

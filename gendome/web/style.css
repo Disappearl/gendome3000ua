@@ -1,7 +1,7 @@
 :root {
   --bg: #141414; --side: #1a1a1a; --card: #202020; --card2: #282828; --line: #2f2f2f; --line2: #3a3a3a;
   --text: #ededed; --muted: #8f8f8f; --dim: #5e5e5e;
-  --green: #5ed682; --amber: #ffb84d; --red: #ff6b5e; --blue: #6cb6ff;
+  --green: #5ed682; --amber: #ffb84d; --red: #ff6b5e; --blue: #6cb6ff; --violet: #b48cff;
   --r: 14px;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color-scheme: dark;
@@ -104,7 +104,7 @@ header { margin-bottom: 6px; }
 .legend { display: flex; gap: 14px; margin-top: 6px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .legend i.band { background: #ffb84d33; border: 1px solid #ffb84d66; }
-.chart { position: relative; height: 280px; }
+.chart { position: relative; height: 376px; }
 .chart.bars { height: 230px; }
 .chart svg { width: 100%; height: 100%; display: block; overflow: visible; stroke: none; }
 .chart text { fill: var(--muted); stroke: none; font-size: 11.5px; font-family: "Segoe UI Variable Small", "Segoe UI", sans-serif; }

@@ -1,6 +1,6 @@
 {
- "version": "1.4.3",
+ "version": "1.4.4",
  "zip": "https://raw.githubusercontent.com/Disappearl/gendome3000ua/main/release/%D0%A1%D1%82%D0%B0%D0%BD%D1%86%D0%B8%D1%8F%20Gendome.zip",
- "sha256": "da2574172d63581008c46eb9569b9e92c0cd9773d6e7183c179edba1c91b39fd",
- "notes": "Сообщения станции (пониженное напряжение на входе, перегрев, перегрузка) — плашкой на «Обзоре», в подсказке полоски и списком с временем"
+ "sha256": "dcb2ed2a3d6f4346385f204e5bfa5ef4e22b67363a24847f847a5b52dd57c825",
+ "notes": "Напряжение сети на графике «Заряд и мощность»"
 }

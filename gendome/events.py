@@ -559,8 +559,8 @@ def load_loads(since: float = 0) -> list[dict]:
     return out
 
 
-def load_history(since: float) -> list[tuple[float, int | None, int | None, int | None, int | None]]:
-    """Минутные точки (время, заряд, вход, выход, свет). Битые строки (обрыв питания) пропускаем."""
+def load_history(since: float) -> list[tuple[float, int | None, int | None, int | None, int | None, int | None]]:
+    """Минутные точки (время, заряд, вход, выход, свет, напряжение сети В). Битые строки (обрыв питания) пропускаем."""
     rows = []
     try:
         with open(HISTORY, encoding="utf-8", errors="replace", newline="") as f:
@@ -576,7 +576,7 @@ def load_history(since: float) -> list[tuple[float, int | None, int | None, int 
                     t = float(r[0])
                     if t < since:
                         continue
-                    vals = [int(float(x)) if x not in ("", "None") else None for x in (r[1:5] + [""] * 4)[:4]]
+                    vals = [int(float(x)) if x not in ("", "None") else None for x in (r[1:6] + [""] * 5)[:5]]
                 except (ValueError, IndexError, OverflowError):
                     continue
                 rows.append((t, *vals))
@@ -907,14 +907,15 @@ class Tracker:
                     alert("Станция сообщает о неполадке", fault_text(reg, bit, regs))
         return ev
 
-    def _history(self, r: Reading, now: float) -> None:
+    def _history(self, r: Reading, now: float, regs: dict | None = None) -> None:
         if r.soc is None or r.input_w is None or now - self._last_hist < HISTORY_STEP:
             return
         self._last_hist = now
         try:
             with open(HISTORY, "a", encoding="utf-8", newline="") as f:
                 csv.writer(f).writerow([round(now), r.soc, r.input_w, "" if r.output_w is None else r.output_w,
-                                        "" if r.grid is None else int(r.grid)])
+                                        "" if r.grid is None else int(r.grid),
+                                        round(regs[380] / 100) if r.grid and regs and regs.get(380) else ""])
         except OSError as e:
             log.warning("history: %s", e)
         if now - self._last_trim >= 6 * 3600:
@@ -941,7 +942,7 @@ class Tracker:
         if r.output_w is not None:
             self._energy(r, dt, now)
         self._track_power(r, now)
-        self._history(r, now)
+        self._history(r, now, regs)
         events: list[Event] = []
         if r.grid is not None:
             events += self._grid(r, now, gap)

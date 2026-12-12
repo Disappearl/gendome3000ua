@@ -21,7 +21,7 @@
     const out = 160 + 60 * Math.sin(t / 5000) + rnd() * 25;
     soc = off ? Math.max(5, soc - out / 60 / 30) : Math.min(100, soc + (soc < 100 ? 0.4 : 0));
     const inp = off ? 0 : out + (soc < 100 ? 1300 : 0);
-    hist.push([t, Math.round(soc), Math.round(inp), Math.round(out), off ? 0 : 1]);
+    hist.push([t, Math.round(soc), Math.round(inp), Math.round(out), off ? 0 : 1, off ? null : Math.round(226 + 6 * Math.sin(t / 5000) - (Math.abs(t - (now - 3 * H)) < 900 ? 40 : 0))]);
   }
   const hours = [];
   for (let t = dayStart(now) - 20 * D; t < now; t += H) {

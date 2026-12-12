@@ -142,19 +142,25 @@ function timeTicks(t0, t1) {
 function lineChart(el, t0, t1, rows, outages) {
   const w = el.clientWidth, h = el.clientHeight;
   if (!rows.length) { el.innerHTML = `<div class="empty">Пока нет точек за этот период.<br>Полоска записывает их раз в минуту.</div>`; return; }
-  const L = 44, R = 56, T = 10, B = 28, pw = w - L - R, ph = h - T - B;
+  const hasV = rows.some(r => r[5]);
+  const VH = hasV ? 74 : 0, VG = hasV ? 22 : 0;          // полоса напряжения сети под основным графиком
+  const L = 44, R = 56, T = 10, B = 28, pw = w - L - R, ph = h - T - B - VH - VG;
   // прореживание: не больше ~2 точек на пиксель
   let pts = rows;
   const maxPts = Math.max(200, pw * 1.5);
   if (rows.length > maxPts) {
     const bucket = (t1 - t0) / maxPts, acc = new Map();
-    for (const r of rows) { const k = Math.floor((r[0] - t0) / bucket); const a = acc.get(k) || [r[0], 0, 0, 0, 0, null];
-      a[1] += r[1] ?? 0; a[2] += r[2] ?? 0; a[3] += r[3] ?? 0; a[4]++; a[5] = r[4]; acc.set(k, a); }
-    pts = [...acc.values()].map(a => [a[0], a[1] / a[4], a[2] / a[4], a[3] / a[4], a[5]]);
+    for (const r of rows) { const k = Math.floor((r[0] - t0) / bucket); const a = acc.get(k) || [r[0], 0, 0, 0, 0, null, null];
+      a[1] += r[1] ?? 0; a[2] += r[2] ?? 0; a[3] += r[3] ?? 0; a[4]++; a[5] = r[4];
+      if (r[5]) a[6] = a[6] == null ? r[5] : Math.min(a[6], r[5]); acc.set(k, a); }
+    pts = [...acc.values()].map(a => [a[0], a[1] / a[4], a[2] / a[4], a[3] / a[4], a[5], a[6]]);
   }
   const pmax = niceMax(Math.max(...pts.map(r => Math.max(r[2] ?? 0, r[3] ?? 0))), 500);
   const x = t => L + (t - t0) / (t1 - t0) * pw;
   const ys = v => T + ph - v / 100 * ph, yp = v => T + ph - Math.min(v, pmax) / pmax * ph;
+  const vs = pts.map(r => r[5]).filter(Boolean);
+  const vlo = Math.min(200, Math.floor((Math.min(...vs) - 5) / 10) * 10), vhi = Math.max(250, Math.ceil((Math.max(...vs) + 5) / 10) * 10);
+  const VT = T + ph + VG, yv = v => VT + VH - (Math.min(Math.max(v, vlo), vhi) - vlo) / (vhi - vlo) * VH;
   const gap = Math.max(10 * 60, (t1 - t0) / maxPts * 3);
   const path = (idx, yf) => { let s = "", prev = null;
     for (const r of pts) { if (r[idx] == null) { prev = null; continue; }
@@ -169,6 +175,13 @@ function lineChart(el, t0, t1, rows, outages) {
       <text x="${L - 8}" y="${y + 4}" text-anchor="end">${i * 25}%</text>
       <text x="${L + pw + 8}" y="${y + 4}">${Math.round(pmax * i / 4)}${i === 4 ? " W" : ""}</text>`; }
   for (const [t, lab] of timeTicks(t0, t1)) svg += `<text x="${x(t)}" y="${h - 8}" text-anchor="middle">${lab}</text>`;
+  if (hasV) {
+    for (const v of [vlo, 230, vhi]) svg += `<line class="gridline" x1="${L}" x2="${L + pw}" y1="${yv(v)}" y2="${yv(v)}"${v === 230 ? ' stroke-dasharray="4 4"' : ""}/>
+      <text x="${L + pw + 8}" y="${yv(v) + 4}">${v}${v === vhi ? " В" : ""}</text>`;
+    for (const v of [207, 253]) if (v > vlo && v < vhi) svg += `<line x1="${L}" x2="${L + pw}" y1="${yv(v)}" y2="${yv(v)}" stroke="#ff6b5e" stroke-opacity=".35" stroke-dasharray="2 4"/>`;
+    svg += `<text x="${L - 8}" y="${VT + VH / 2 + 4}" text-anchor="end">Сеть</text>`;
+    svg += `<path d="${path(5, yv)}" stroke="var(--violet)" stroke-width="1.6"/>`;
+  }
   // площадь заряда
   let area = "", seg = [];
   const flush = () => { if (seg.length > 1) area += `M${x(seg[0][0])},${T + ph}` + seg.map(r => `L${x(r[0]).toFixed(1)},${ys(r[1]).toFixed(1)}`).join("") + `L${x(seg[seg.length - 1][0])},${T + ph}Z`; seg = []; };
@@ -181,8 +194,9 @@ function lineChart(el, t0, t1, rows, outages) {
   svg += `<path d="${path(1, ys)}" stroke="var(--green)" stroke-width="2.2"/>`;
   svg += `<g id="hover" style="display:none"><line id="hv-line" y1="${T}" y2="${T + ph}" stroke="#fff" stroke-opacity=".25"/>
     <circle id="hv-s" r="4" fill="var(--green)" stroke="#141414" stroke-width="2"/><circle id="hv-i" r="3.5" fill="var(--amber)" stroke="#141414" stroke-width="2"/>
-    <circle id="hv-o" r="3.5" fill="var(--blue)" stroke="#141414" stroke-width="2"/></g>
-    <rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="transparent" id="hv-area"/></svg>`;
+    <circle id="hv-o" r="3.5" fill="var(--blue)" stroke="#141414" stroke-width="2"/>
+    ${hasV ? `<line id="hv-vline" y1="${VT}" y2="${VT + VH}" stroke="#fff" stroke-opacity=".25"/><circle id="hv-v" r="3.5" fill="var(--violet)" stroke="#141414" stroke-width="2"/>` : ""}</g>
+    <rect x="${L}" y="${T}" width="${pw}" height="${ph + VG + VH}" fill="transparent" id="hv-area"/></svg>`;
   el.innerHTML = svg;
   const area_ = $("#hv-area", el), g = $("#hover", el);
   area_.onmousemove = e => {
@@ -192,14 +206,16 @@ function lineChart(el, t0, t1, rows, outages) {
     const r = Math.abs(pts[lo][0] - t) < Math.abs(pts[hi][0] - t) ? pts[lo] : pts[hi];
     const X = x(r[0]);
     g.style.display = ""; $("#hv-line", el).setAttribute("x1", X); $("#hv-line", el).setAttribute("x2", X);
-    for (const [id, idx, f] of [["hv-s", 1, ys], ["hv-i", 2, yp], ["hv-o", 3, yp]]) {
+    if (hasV) { $("#hv-vline", el).setAttribute("x1", X); $("#hv-vline", el).setAttribute("x2", X); }
+    for (const [id, idx, f] of [["hv-s", 1, ys], ["hv-i", 2, yp], ["hv-o", 3, yp], ...(hasV ? [["hv-v", 5, yv]] : [])]) {
       const c = $("#" + id, el); if (r[idx] == null) { c.style.display = "none"; continue; }
       c.style.display = ""; c.setAttribute("cx", X); c.setAttribute("cy", f(r[idx])); }
     const off = outages.some(o => r[0] >= o.start && r[0] <= (o.end ?? t1));
     showTip(`<div class="t">${ovHours > 30 ? dm(r[0]) + " " : ""}${hm(r[0])}${off ? " · без света" : ""}</div>
       <div><i style="background:var(--green)"></i>Заряд <b>${r[1] == null ? "—" : Math.round(r[1]) + " %"}</b></div>
       <div><i style="background:var(--amber)"></i>Вход <b>${W(r[2])}</b></div>
-      <div><i style="background:var(--blue)"></i>Выход <b>${W(r[3])}</b></div>`, e.clientX, e.clientY);
+      <div><i style="background:var(--blue)"></i>Выход <b>${W(r[3])}</b></div>
+      ${hasV ? `<div><i style="background:var(--violet)"></i>Сеть <b>${r[5] ? Math.round(r[5]) + " В" : "—"}</b></div>` : ""}`, e.clientX, e.clientY);
   };
   area_.onmouseleave = () => { g.style.display = "none"; hideTip(); };
 }
