@@ -32,7 +32,7 @@
   let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, tg_sched_card: true, sched_groups: "4.1", offset_x: 0 };
   const P = v => Promise.resolve(v);
   window.MOCK_API = {
-    live: () => P(location.search.includes("grid") ? { online: true, status: "", soc: 62, input_w: 1400, output_w: 180, minutes: 95, charging: true, grid: true, solar_w: 0,
+    live: () => P(location.search.includes("fault") ? { online: true, soc: 70, input_w: 900, output_w: 180, grid: true, grid_v: 182, faults: ["Пониженное напряжение на входе переменного тока (в сети 182 В)"], cells: [], loads: [] } : location.search.includes("grid") ? { online: true, status: "", soc: 62, input_w: 1400, output_w: 180, minutes: 95, charging: true, grid: true, solar_w: 0,
       grid_v: 230, grid_hz: 50, batt_v: 53.2, batt_w: 1200, temp_batt: 30, temp_cell_lo: 29, temp_cell_hi: 32, temp_inv: 47, cell_min: 3404, cell_max: 3411, out_ac: 180, out_dc: 0, out_usb: 0, ago: 4,
       left_min: 470, avg_w: 180, next_off: now + 0.8 * H, off_end: now + 4.8 * H, off_soc: 78, charge_margin: -15, back_at: null, margin_min: null, loads: [],
       cells: [3404, 3406, 3405, 3411, 3407, 3405, 3406, 3408, 3404, 3405, 3407, 3409, 3406, 3405, 3404, 3406] } : { online: true, status: "", soc: 88, input_w: 0, output_w: 184, minutes: 572, charging: false, grid: false, solar_w: 0,
@@ -47,7 +47,7 @@
       sched: Object.fromEntries([0, 1, 2, 3, 4, 5].map(i => { const x = new Date((now - i * D) * 1000); return [`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`, [[180, 420], [600, 840]]]; })) }),
     usage: () => P({ now, hours, folder: "", load_step: 300, loads: [{ start: now - 5 * H, end: now - 4.8 * H, w: 1850, wh: 370 }, { start: now - 2 * H, end: now - 1.2 * H, w: 620, wh: 496 }, { start: now - 30 * H, end: now - 29.5 * H, w: 2100, wh: 1050 }] }),
     schedule_refresh: () => P({ ok: true, days: [] }),
-    settings_get: () => P({ ...S }), settings_save: d => { S = { ...S, ...d }; return P(true); }, ble_set: off => { S.ble_off = !!off; return P(S.ble_off); },
+    settings_get: () => P({ ...S }), settings_save: d => { S = { ...S, ...d }; return P(true); }, ble_set: off => { S.ble_off = !!off; return P(S.ble_off); }, faults: () => P([{ text: "Пониженное напряжение на входе переменного тока (в сети 182 В)", t: now - 600, end: null }, { text: "Нагрузка близка к пределу", t: now - 30 * H, end: now - 30 * H + 240 }]),
     tg_find: () => P({ chat: "5551234", info: "Тест" }), tg_test: () => P({ ok: true, error: "" }),
     demo_toast: () => P(true), open_folder: () => P(true), pending_tab: () => P(null),
     battery: () => P({ points: [1, 2, 3, 4, 5].map(i => ({ t: now - (6 - i) * 2 * D, used: 8 + i * 3, wh: (8 + i * 3) * (22 - i * .2), whpp: 22 - i * .2 })), whpp: 21.4, n: 5, usable_kwh: 2.14, health: { pct: 96, first_kwh: 2.16, last_kwh: 2.08, n: 5 } }),

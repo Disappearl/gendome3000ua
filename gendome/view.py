@@ -109,6 +109,13 @@ def details(regs: dict[int, int], r: Reading, updated_at: float) -> list[tuple[s
     else:
         net = "нет — работает батарея" if r.grid is False else "—"
     out.append(("Свет", net))
+    try:
+        from .events import active_faults
+        faults = active_faults(regs)
+    except Exception:  # noqa: BLE001
+        faults = []
+    if faults:
+        out.append(("Станция", "; ".join(faults)))
     batt = f"{r.soc} %" if r.soc is not None else "—"
     if g(83):
         batt += f" · {g(83) / 100:.1f} В"

@@ -43,6 +43,7 @@
   <!-- ОБЗОР -->
   <section id="tab-overview" class="tab">
     <header><h1>Обзор</h1><p class="sub" id="ov-sub">Текущее состояние станции</p></header>
+    <div class="fault-bar" id="fault-bar" hidden></div>
     <div class="grid hero-grid">
       <div class="card hero">
         <div class="ring-wrap">
@@ -82,6 +83,10 @@
         </div>
       </div>
       <div class="chart" id="ov-chart"></div>
+    </div>
+    <div class="card" id="faults-card" hidden>
+      <div class="card-head"><div><h3>Сообщения станции</h3><div class="muted small">О чём сообщала сама станция — как в приложении Gendome</div></div></div>
+      <div id="faults-list"></div>
     </div>
   </section>
 

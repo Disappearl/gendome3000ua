@@ -40,6 +40,13 @@ nav a.on::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 
 .conn .dot, .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
 .conn.ok .dot { background: var(--green); box-shadow: 0 0 0 3px #5ed68226; }
 .conn.bad .dot { background: var(--red); }
+.fault-bar { margin: 0 0 14px; padding: 12px 16px; border-radius: 12px; background: #ff6b5e1f; border: 1px solid #ff6b5e55;
+  color: var(--text); font-weight: 600; }
+.fault-bar b { color: var(--red); margin-right: 6px; }
+.fault-row { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid #ffffff0d; align-items: baseline; }
+.fault-row:first-child { border-top: 0; }
+.fault-row .when { color: var(--muted); font-size: 12.5px; min-width: 150px; font-variant-numeric: tabular-nums; }
+.fault-row.on .txt { color: var(--red); }
 .conn.paused .dot { background: var(--amber, #ffb84d); }
 .conn-btn { margin-top: 6px; padding: 7px 12px; border-radius: 10px; border: 1px solid #ffffff14; background: transparent;
   color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }

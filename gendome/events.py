@@ -419,11 +419,46 @@ FAULTS = {
           11: "батарея слишком холодная для зарядки", 12: "большой разброс температур ячеек",
           13: "большой разброс напряжений ячеек", 14: "перенапряжение ячейки", 15: "просадка напряжения ячейки",
           16: "слишком высокое напряжение от солнечных панелей"},
-    171: {1: "слишком высокое напряжение от ветрогенератора", 2: "слишком высокое напряжение в сети",
-          3: "слишком низкое напряжение в сети", 4: "короткое замыкание на выходе AC", 5: "перегрев инвертора",
+    171: {1: "слишком высокое напряжение от ветрогенератора", 2: "повышенное напряжение на входе переменного тока",
+          3: "пониженное напряжение на входе переменного тока", 4: "короткое замыкание на выходе AC", 5: "перегрев инвертора",
           6: "сбой связи между блоками", 7: "сбой предзаряда"},
     176: {3: "батарея близка к перегреву", 4: "нагрузка близка к пределу", 5: "ток близок к пределу"},
 }
+
+
+FAULTS_FILE = DATA / "faults.json"
+FAULTS_KEEP = 200
+
+
+def active_faults(regs: dict) -> list[str]:
+    """Что станция сообщает прямо сейчас (по битам регистров неполадок)."""
+    out = []
+    for reg, bits in FAULTS.items():
+        v = regs.get(reg)
+        if not v:
+            continue
+        for bit in bits:
+            if v >> (bit - 1) & 1:
+                out.append(fault_text(reg, bit, regs))
+    return out
+
+
+def fault_text(reg: int, bit: int, regs: dict) -> str:
+    name = FAULTS[reg][bit]
+    text = name[0].upper() + name[1:]
+    v = regs.get(380)
+    if reg == 171 and bit in (2, 3) and v:
+        text += f" (в сети {v / 100:.0f} В)"
+    return text
+
+
+def load_faults() -> list[dict]:
+    """Журнал сообщений станции: [{key, text, t, end}] — новые в конце; end None — ещё идёт."""
+    try:
+        data = json.loads(FAULTS_FILE.read_text(encoding="utf-8"))
+        return [f for f in data if isinstance(f, dict) and "t" in f] if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
 
 
 def load_usage(since: float = 0) -> list[dict]:
@@ -594,6 +629,8 @@ class Tracker:
         self._gap_from: float | None = None
         self._group = ""
         self._al: dict = {}               # состояние тревог
+        self._faults: list | None = None  # журнал сообщений станции (читается при первой посылке)
+        self._fstate: dict = {}           # с какого момента горит бит неполадки
         self.loads = LoadWatch()          # крупные включения нагрузки
         self._load_state()
         self._migrate_old_journal()
@@ -797,6 +834,39 @@ class Tracker:
             return True
         return False
 
+    def _fault_journal(self, regs: dict, now: float) -> None:
+        """Записать, когда станция начала и перестала сообщать о неполадке (держится 15 с — не случайный бит)."""
+        if self._faults is None:
+            self._faults = load_faults()
+        changed = False
+        for reg, bits in FAULTS.items():
+            v = regs.get(reg)
+            if v is None:
+                continue
+            for bit in bits:
+                key = f"{reg}_{bit}"
+                on = bool(v >> (bit - 1) & 1)
+                if on and self._fstate.get(key) is None:
+                    self._fstate[key] = now
+                elif not on:
+                    self._fstate[key] = None
+                since = self._fstate.get(key)
+                open_ = next((f for f in reversed(self._faults) if f.get("key") == key and f.get("end") is None), None)
+                if on and now - since >= 15 and open_ is None:
+                    self._faults.append({"key": key, "text": fault_text(reg, bit, regs), "t": round(since), "end": None})
+                    changed = True
+                elif not on and open_ is not None:
+                    open_["end"] = round(now)
+                    changed = True
+        if changed:
+            del self._faults[:-FAULTS_KEEP]
+            try:
+                tmp = FAULTS_FILE.with_name(FAULTS_FILE.name + ".tmp")
+                tmp.write_text(json.dumps(self._faults, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, FAULTS_FILE)
+            except OSError as e:
+                log.warning("faults journal: %s", e)
+
     def _on(self, key: str) -> bool:
         return bool(self._al.get(key, {}).get("on"))
 
@@ -834,7 +904,7 @@ class Tracker:
             for bit, name in bits.items():
                 if self._hold(f"f{reg}_{bit}", bool(v >> (bit - 1) & 1), now, 15, 3600):
                     log.warning("station fault: reg %s = 0x%04x, bit %s (%s)", reg, v, bit, name)
-                    alert("Станция сообщает о неполадке", name[0].upper() + name[1:])
+                    alert("Станция сообщает о неполадке", fault_text(reg, bit, regs))
         return ev
 
     def _history(self, r: Reading, now: float) -> None:
@@ -875,6 +945,11 @@ class Tracker:
         events: list[Event] = []
         if r.grid is not None:
             events += self._grid(r, now, gap)
+        if regs is not None:
+            try:
+                self._fault_journal(regs, now)
+            except Exception:  # noqa: BLE001
+                log.exception("fault journal")
         if regs is not None and s.alerts:
             try:
                 events += self._alerts(r, regs, s, now)

@@ -53,6 +53,14 @@ function loadTab() {
 
 // ---------------------------------------------------------------- обзор: живые данные
 let LIVE = {};
+async function loadFaults() {
+  if (!API.faults) return;
+  const list = await API.faults();
+  $("#faults-card").hidden = !list.length;
+  const t = s => new Date(s * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const hm = s => new Date(s * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  $("#faults-list").innerHTML = list.map(f => `<div class="fault-row${f.end ? "" : " on"}"><span class="when">${t(f.t)}${f.end ? "–" + hm(f.end) : " · сейчас"}</span><span class="txt">${esc(f.text)}</span></div>`).join("");
+}
 async function refreshLive() {
   const d = await API.live();
   const conn = $("#conn");
@@ -61,6 +69,10 @@ async function refreshLive() {
   cb.textContent = d.paused ? "Подключиться к станции" : "Отключиться от станции";
   cb.onclick = async () => { cb.disabled = true; await API.ble_set(!d.paused); S.ble_off = !d.paused; cb.disabled = false; refreshLive && refreshLive(); };
   $("#conn-text").textContent = d.online ? (d.ago != null && d.ago > 30 ? `Обновлено ${d.ago} с назад` : "Станция на связи") : (d.status || "Нет связи");
+  const fb = $("#fault-bar"), fl = d.faults || [];
+  fb.hidden = !fl.length;
+  if (fl.length) fb.innerHTML = `<b>Станция сообщает:</b>${fl.map(esc).join("; ")}`;
+  if (fl.join() !== refreshLive._f) { refreshLive._f = fl.join(); loadFaults(); }
   const hero = $(".hero");
   const soc = d.soc ?? 0;
   $("#soc").textContent = d.soc != null ? `${d.soc}%` : "—";

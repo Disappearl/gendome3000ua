@@ -63,6 +63,7 @@ def live_snapshot() -> dict:
         "next_off": extra.get("next_off"), "back_at": extra.get("back_at"),
         "margin_min": extra.get("margin_min"), "off_end": extra.get("off_end"), "off_soc": extra.get("off_soc"),
         "charge_margin": extra.get("charge_margin"), "loads": extra.get("loads") or [],
+        "faults": ev.active_faults(regs) if r.online else [],
     }
 
 
@@ -160,6 +161,10 @@ class Api:
         return {"chat": chat, "info": info}
 
     # --- батарея ---
+    def faults(self):
+        """Последние сообщения станции, новые сверху."""
+        return [{"text": f.get("text", ""), "t": f["t"], "end": f.get("end")} for f in ev.load_faults()[-30:]][::-1]
+
     def battery(self):
         pts = ev.capacity_points()
         whpp, n = ev.wh_per_pct()
