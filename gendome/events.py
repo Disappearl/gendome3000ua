@@ -142,7 +142,7 @@ class Settings:
             if f.name not in raw:
                 continue
             try:                      # файл могли править руками — приводим к нужному типу
-                setattr(s, f.name, type(f.default)(raw[f.name]))
+                setattr(s, f.name, coerce(f.default, raw[f.name]))
             except (TypeError, ValueError):
                 pass
         return s
@@ -424,6 +424,22 @@ FAULTS = {
           6: "сбой связи между блоками", 7: "сбой предзаряда"},
     176: {3: "батарея близка к перегреву", 4: "нагрузка близка к пределу", 5: "ток близок к пределу"},
 }
+
+
+def coerce(default, v):
+    """Значение настройки к типу её значения по умолчанию; bool("false") было бы True — разбираем строки сами."""
+    if isinstance(default, bool):
+        if isinstance(v, str):
+            low = v.strip().lower()
+            if low in ("1", "true", "yes", "on", "да"):
+                return True
+            if low in ("0", "false", "no", "off", "нет", ""):
+                return False
+            raise ValueError(v)
+        return bool(v)
+    if isinstance(default, float) and isinstance(v, str):
+        v = v.replace(",", ".").strip() or 0
+    return type(default)(v)
 
 
 FAULTS_FILE = DATA / "faults.json"

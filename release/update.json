@@ -1,6 +1,7 @@
 {
- "version": "1.4.4",
+ "version": "1.4.5",
  "zip": "https://raw.githubusercontent.com/Disappearl/gendome3000ua/main/release/%D0%A1%D1%82%D0%B0%D0%BD%D1%86%D0%B8%D1%8F%20Gendome.zip",
- "sha256": "dcb2ed2a3d6f4346385f204e5bfa5ef4e22b67363a24847f847a5b52dd57c825",
- "notes": "Напряжение сети на графике «Заряд и мощность»"
+ "sha256": "219b69e8a5eb017b77e739cfda58e0b240883954197e536965df948885a23c16",
+ "notes": "Обновления теперь подписаны автором; мелкие исправления безопасности",
+ "sig": "UJ+OIYe4cWIcvIuS/mu2IUoL7i+H7xO5NKYnYh1btBvGhks0IU0F9eYWB6xUKfaCKkIqgNLRcrFlapyB51VMBg=="
 }

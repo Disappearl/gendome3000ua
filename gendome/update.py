@@ -5,9 +5,14 @@
 распаковываются в data/update/staging-<версия>/ и проверяются, старые копируются в
 data/update/backup-<версия>/ — из неё же работает откат.
 Наружу ничего не бросает: ошибки возвращаются коротким текстом в поле "error".
+
+Обновление по сети ставится, только если описание подписано ключом автора (Ed25519, поле "sig"):
+без подписи тот, кто получил бы доступ к месту раздачи, мог бы прислать свой код. Ключ лежит только
+у автора (tools/make_release.py, --key), здесь — его открытая половина.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -39,6 +44,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost")
 BACKUP_INFO = "_backup.json"      # что лежит в папке копии: версии, заменённые и добавленные файлы
 TMP_SUFFIX = ".upd-tmp"
 AGENT = "GendomeUpdate/1"
+PUBKEY = "mduWA/GhR/2DGrZroYy4SaEI2Y6obdFm+1QAO3s9hkc="   # открытый ключ подписи обновлений (Ed25519, 32 байта)
 
 _busy = threading.Lock()          # одновременно идёт только одно обновление или откат
 
@@ -79,6 +85,24 @@ def newer(a: str, b: str) -> bool:
     try:
         return _parts(a) > _parts(b)
     except Exception:
+        return False
+
+
+# ---------- подпись ----------
+
+def signed_text(version: str, sha256: str) -> bytes:
+    """Что подписывается: версия и контрольная сумма архива."""
+    return f"gendome-update\n{str(version).strip()}\n{str(sha256).strip().lower()}\n".encode("utf-8")
+
+
+def verify(version: str, sha256: str, sig: str, pubkey: str | None = None) -> bool:
+    """Подпись описания обновления сделана ключом автора."""
+    try:
+        from Crypto.Signature import eddsa
+        key = eddsa.import_public_key(base64.b64decode(pubkey or PUBKEY, validate=True))
+        eddsa.new(key, "rfc8032").verify(signed_text(version, sha256), base64.b64decode(str(sig), validate=True))
+        return True
+    except Exception:  # noqa: BLE001 — любая беда с подписью = не подписано
         return False
 
 
@@ -134,7 +158,7 @@ def check(url: str | None = None, timeout: float = 10) -> dict:
     """Читает описание обновления {"version", "zip", "sha256", "notes"} и сравнивает с установленной версией."""
     cur = current()
     out = {"ok": False, "current": cur["version"], "latest": "", "newer": False,
-           "notes": "", "zip": "", "sha256": "", "error": ""}
+           "notes": "", "zip": "", "sha256": "", "sig": "", "error": ""}
     try:
         url = (cur["update_url"] if url is None else str(url)).strip()
         if not url:
@@ -155,6 +179,7 @@ def check(url: str | None = None, timeout: float = 10) -> dict:
         out["latest"] = str(info["version"]).strip()
         out["notes"] = str(info.get("notes") or "")
         out["sha256"] = str(info.get("sha256") or "").strip().lower()
+        out["sig"] = str(info.get("sig") or "").strip()
         z = str(info.get("zip") or "").strip()
         if z:
             z = _ascii_url(urllib.parse.urljoin(url, z))      # можно имя файла рядом с описанием
@@ -361,8 +386,9 @@ def _restore(backup: Path, root: Path) -> None:
     _prune(root)
 
 
-def apply_zip(path: Path, root: Path | None = None, *, force: bool = False) -> dict:
-    """Ставит обновление из архива на диске. force=True — поставить и такую же или более старую версию."""
+def apply_zip(path: Path, root: Path | None = None, *, force: bool = False, expect: str | None = None) -> dict:
+    """Ставит обновление из архива на диске. force=True — поставить и такую же или более старую версию.
+    expect — версия из подписанного описания: архив с другой версией не ставится."""
     root = Path(root) if root is not None else ROOT
     out = _result(current(root)["version"])
     if not _busy.acquire(blocking=False):
@@ -374,6 +400,8 @@ def apply_zip(path: Path, root: Path | None = None, *, force: bool = False) -> d
             upd = root / "data" / "update"
             with zipfile.ZipFile(Path(path)) as z:
                 wanted, version = _scan(z)
+                if expect is not None and version != str(expect).strip():
+                    raise UpdateError(f"в архиве версия {version}, а в описании {expect} — обновление отменено")
                 if not force and not newer(version, out["previous"]):
                     if _parts(version) == _parts(out["previous"]):
                         raise UpdateError(f"уже стоит версия {out['previous']}")
@@ -506,6 +534,9 @@ def apply_online(info: dict, root: Path | None = None, timeout: float = 60, *, f
             raise UpdateError("недопустимый адрес архива (нужен https://)")
         if not re.fullmatch(r"[0-9a-f]{64}", want):
             raise UpdateError("в описании обновления нет контрольной суммы архива")
+        version = str((info or {}).get("latest") or (info or {}).get("version") or "").strip()
+        if not verify(version, want, str((info or {}).get("sig") or "")):
+            raise UpdateError("обновление не подписано автором — не ставлю")
         upd = root / "data" / "update"
         upd.mkdir(parents=True, exist_ok=True)
         tmp = upd / f"download-{os.getpid()}-{threading.get_ident()}.zip"
@@ -530,7 +561,7 @@ def apply_online(info: dict, root: Path | None = None, timeout: float = 60, *, f
             raise UpdateError("скачивание оборвалось") from None
         if digest.hexdigest() != want:
             raise UpdateError("контрольная сумма архива не совпала — обновление отменено")
-        return apply_zip(tmp, root, force=force)
+        return apply_zip(tmp, root, force=force, expect=version)
     except Exception as e:
         return _fail(out, e, "не удалось скачать обновление")
     finally:

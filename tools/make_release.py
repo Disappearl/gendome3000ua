@@ -63,7 +63,24 @@ def read_version(root: Path) -> str:
     return version
 
 
-def build(root: Path, out: Path, zip_url: str = "", notes: str = "") -> tuple[Path, Path, dict]:
+DEFAULT_KEY = Path.home() / ".gendome" / "release-key.txt"
+
+
+def load_key(path: Path):
+    """Закрытый ключ подписи (32 байта в base64; строки с # — пояснения)."""
+    import base64
+    from Crypto.Signature import eddsa
+    try:
+        lines = [x.strip() for x in Path(path).read_text(encoding="utf-8").splitlines()]
+        seed = base64.b64decode(next(x for x in lines if x and not x.startswith("#")), validate=True)
+        key = eddsa.import_private_key(seed)
+    except (OSError, StopIteration, ValueError) as e:
+        raise SystemExit(f"ОШИБКА: ключ подписи {path} не читается ({type(e).__name__}). "
+                         "Без подписи друзья не смогут обновиться по сети.") from None
+    return key
+
+
+def build(root: Path, out: Path, zip_url: str = "", notes: str = "", key=None) -> tuple[Path, Path, dict]:
     files = collect(root)
     check_code(root, files)
     version = read_version(root)
@@ -80,6 +97,18 @@ def build(root: Path, out: Path, zip_url: str = "", notes: str = "") -> tuple[Pa
             tmp.unlink()
     manifest = {"version": version, "zip": zip_url, "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                 "notes": notes}
+    if key is not None:
+        import base64
+        import re
+        from Crypto.Signature import eddsa
+        pub = base64.b64encode(key.public_key().export_key(format="raw")).decode()
+        m = re.search(r'^PUBKEY = "([^"]+)"', (root / "gendome" / "update.py").read_text(encoding="utf-8"), re.M)
+        if not m or m.group(1) != pub:
+            target.unlink()
+            raise SystemExit("ОШИБКА: ключ подписи не подходит к PUBKEY в gendome/update.py — выпуск не собран")
+        sys.path.insert(0, str(root))
+        from gendome.update import signed_text
+        manifest["sig"] = base64.b64encode(eddsa.new(key, "rfc8032").sign(signed_text(version, manifest["sha256"]))).decode()
     mpath = out / MANIFEST
     mpath.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return target, mpath, manifest
@@ -96,19 +125,22 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=None, help="куда класть (по умолчанию <проект>/release)")
     ap.add_argument("--zip-url", default="", help="адрес, по которому архив будет лежать в сети")
     ap.add_argument("--notes", default="", help="что нового — покажется перед обновлением")
+    ap.add_argument("--key", type=Path, default=DEFAULT_KEY, help=f"закрытый ключ подписи (по умолчанию {DEFAULT_KEY})")
     a = ap.parse_args()
     root = a.root.resolve()
     out = (a.out or root / "release").resolve()
     url = a.zip_url.strip()
     if url and not url.lower().startswith(("https://", "http://127.0.0.1", "http://localhost")):
         raise SystemExit("ОШИБКА: --zip-url должен начинаться с https://")
-    target, mpath, manifest = build(root, out, url, a.notes)
+    key = load_key(a.key)
+    target, mpath, manifest = build(root, out, url, a.notes, key)
     with zipfile.ZipFile(target) as z:
         count = len(z.namelist())
     print(f"Версия {manifest['version']}")
     print(f"Архив:    {target}  ({count} файлов, {target.stat().st_size} байт)")
     print(f"Описание: {mpath}")
     print(f"sha256:   {manifest['sha256']}")
+    print("Подпись:  есть")
     print("Адрес архива в описании: " + (manifest["zip"] or "пусто (задаётся ключом --zip-url)"))
     return 0
 

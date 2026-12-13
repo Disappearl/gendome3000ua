@@ -62,9 +62,12 @@ def make_zip(path: Path, app: Path, version: str, extra: dict[str, bytes] | None
     return path
 
 
+KEY: Path | None = None           # проба своим ключом: настоящий ключ подписи тесты не трогают
+
+
 def release(app: Path, out: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-X", "utf8", "-B", str(app / "tools" / "make_release.py"),
-                           "--root", str(app), "--out", str(out), *args],
+                           "--root", str(app), "--out", str(out), "--key", str(KEY), *args],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -97,6 +100,20 @@ def main() -> int:
     (app / "gendome" / "web" / "old").mkdir()
     (app / "gendome" / "web" / "old" / "gone.js").write_text("// старое\n", encoding="utf-8")
     (app / "Gendome.lnk").write_bytes(b"lnk")
+    vj = app / "gendome" / "version.json"     # копия не должна ходить за обновлениями в настоящую сеть
+    vj.write_text(json.dumps(dict(json.loads(vj.read_text(encoding="utf-8")), update_url="")), encoding="utf-8")
+    # свой ключ подписи для проб; в копию программы — его открытая половина
+    global KEY
+    import base64
+    import re
+    from Crypto.PublicKey import ECC
+    test_key = ECC.generate(curve="ed25519")
+    KEY = work / "test-key.txt"
+    KEY.write_text("# проба\n" + base64.b64encode(test_key.seed).decode() + "\n", encoding="utf-8")
+    test_pub = base64.b64encode(test_key.public_key().export_key(format="raw")).decode()
+    up = app / "gendome" / "update.py"
+    up.write_text(re.sub(r'^PUBKEY = "[^"]+"', f'PUBKEY = "{test_pub}"', up.read_text(encoding="utf-8"), flags=re.M),
+                  encoding="utf-8")
 
     sys.path.insert(0, str(app))                 # модуль берём из копии: его ROOT — тоже копия
     from gendome import update as upd
@@ -132,6 +149,20 @@ def main() -> int:
     man = json.loads((work / "rel0" / "update.json").read_text(encoding="utf-8")) if z0.is_file() else {}
     ok(man.get("version") == v_old and man.get("zip") == "" and man.get("notes") == ""
        and man.get("sha256") == hashlib.sha256(z0.read_bytes()).hexdigest(), "update.json: версия и sha256")
+    ok(upd.verify(man.get("version", ""), man.get("sha256", ""), man.get("sig", "")), "update.json подписан", str(man))
+    ok(not upd.verify(man.get("version", "") + ".1", man.get("sha256", ""), man.get("sig", ""))
+       and not upd.verify(man.get("version", ""), "0" * 64, man.get("sig", "")), "подпись не подходит к другой версии и сумме")
+    other = work / "other-key.txt"
+    other.write_text(base64.b64encode(ECC.generate(curve="ed25519").seed).decode(), encoding="utf-8")
+    r = subprocess.run([sys.executable, "-X", "utf8", "-B", str(app / "tools" / "make_release.py"), "--root", str(app),
+                        "--out", str(work / "rel-other"), "--key", str(other)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    ok(r.returncode != 0 and "не подходит" in r.stdout + r.stderr and not (work / "rel-other" / f"{TOP}.zip").exists(),
+       "make_release с чужим ключом не собирает выпуск", r.stdout + r.stderr)
+    r = subprocess.run([sys.executable, "-X", "utf8", "-B", str(app / "tools" / "make_release.py"), "--root", str(app),
+                        "--out", str(work / "rel-nokey"), "--key", str(work / "нет.txt")], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    ok(r.returncode != 0 and "ключ подписи" in r.stdout + r.stderr, "make_release без ключа падает", r.stdout + r.stderr)
     shutil.copytree(app, work / "broken", ignore=SKIP)
     (work / "broken" / "Удалить.bat").unlink()
     r = release(work / "broken", work / "rel-broken")
@@ -305,7 +336,15 @@ def main() -> int:
             ok(not res["ok"] and text in res["error"] and snap(app) == before and not junk,
                f"apply_online: {name}", f"{res} | {junk}")
 
-        refused_online("неверная sha256", dict(info, sha256="0" * 64), "контрольная сумма")
+        refused_online("без подписи", dict(info, sig=""), "не подписано")
+        refused_online("битая подпись", dict(info, sig="AAAA"), "не подписано")
+        refused_online("подпись от другой версии", dict(info, latest=v_newer), "не подписано")
+        refused_online("неверная sha256", dict(info, sha256="0" * 64), "не подписано")
+        shutil.copyfile(z0, web / "other.zip")
+        refused_online("архив подменён (подпись верна, файл другой)", dict(info, zip=f"{base}/other.zip"), "контрольная сумма")
+        res = upd.apply_zip(z1, app, expect="99.0.0")
+        ok(not res["ok"] and "в описании 99.0.0" in res["error"] and snap(app) == before,
+           "apply_zip: версия архива не та, что в подписанном описании", str(res))
         refused_online("без sha256", dict(info, sha256=""), "нет контрольной суммы")
         refused_online("без ссылки", dict(info, zip=""), "нет ссылки")
         refused_online("адрес не https", dict(info, zip="http://example.invalid/a.zip"), "недопустимый адрес")

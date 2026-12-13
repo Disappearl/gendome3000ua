@@ -143,8 +143,8 @@ class Api:
                 default = getattr(ev.Settings(), k)
                 try:
                     if isinstance(default, float):
-                        v = str(v).replace(",", ".").strip() or 0
-                    setattr(cur, k, type(default)(v))
+                        v = str(v)
+                    setattr(cur, k, ev.coerce(default, v))
                 except (TypeError, ValueError):
                     pass
         cur.save()

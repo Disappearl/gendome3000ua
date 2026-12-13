@@ -595,12 +595,12 @@ async function loadSettings() {
     i.oninput = () => { S[i.dataset.k] = i.value.trim(); scheduleSave(); }; });
   const sel = $("#set-group");
   if (API.schedule_get) API.schedule_get().then(d => {
-    sel.innerHTML = `<option value="">не выбрана</option>` + (d.groups || []).map(g => `<option ${g === S.group ? "selected" : ""}>${g}</option>`).join("");
+    sel.innerHTML = `<option value="">не выбрана</option>` + (d.groups || []).map(g => `<option ${g === S.group ? "selected" : ""}>${esc(g)}</option>`).join("");
     sel.onchange = () => { S.group = sel.value; scheduleSave(); };
   });
   if (API.schedule_get) API.schedule_get().then(d => {
     const src = $("#set-source");
-    src.innerHTML = `<option value="">не брать</option>` + (d.sources || []).map(([k, n]) => `<option value="${k}" ${k === S.sched_source ? "selected" : ""}>${esc(n)}</option>`).join("");
+    src.innerHTML = `<option value="">не брать</option>` + (d.sources || []).map(([k, n]) => `<option value="${esc(k)}" ${k === S.sched_source ? "selected" : ""}>${esc(n)}</option>`).join("");
     src.onchange = () => { S.sched_source = src.value; scheduleSave(); };
   });
   if (API.actions_info) API.actions_info().then(a => {
