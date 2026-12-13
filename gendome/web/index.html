@@ -190,6 +190,10 @@
         <div class="stepper" data-k="alert_load" data-min="50" data-max="100" data-step="5" data-unit="%"></div></div>
       <div class="row"><div><b>Батарея горячая</b><span>Предупредить, когда батарея нагрелась до</span></div>
         <div class="stepper" data-k="alert_temp" data-min="35" data-max="60" data-step="1" data-unit="°C"></div></div>
+      <div class="row"><div><b>Напряжение в сети низкое</b><span>Предупредить, когда 3 минуты держится ниже</span></div>
+        <div class="stepper" data-k="alert_volt_low" data-min="170" data-max="215" data-step="5" data-unit="В" data-off></div></div>
+      <div class="row"><div><b>Напряжение в сети высокое</b><span>Предупредить, когда 3 минуты держится выше</span></div>
+        <div class="stepper" data-k="alert_volt_high" data-min="240" data-max="270" data-step="5" data-unit="В" data-off></div></div>
       <div class="row"><div><b>Пример уведомления</b><span>Покажу, как оно выглядит</span></div>
         <button class="btn" id="demo">Показать</button></div>
     </div>
@@ -260,6 +264,7 @@
         <div class="stepper" data-k="tg_quiet_to" data-min="0" data-max="23" data-step="1" data-unit="ч"></div></div>
       <div class="actions"><button class="btn" id="tg-find">Найти мой чат</button><button class="btn" id="tg-test">Проверка</button>
         <span class="muted small" id="tg-status"></span></div>
+      <div class="tg-pick" id="tg-pick" hidden></div>
     </div>
     <div class="card set">
       <h3>Полоска</h3>

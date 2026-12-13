@@ -1,6 +1,7 @@
 """Проверка gendome/schedule.py: разбор картинки графика и хранение по дням.
 
-Запуск:  .venv\\Scripts\\python.exe tools\\test_schedule.py <картинка-образец>
+Запуск:  .venv\\Scripts\\python.exe tools\\test_schedule.py [картинка-образец]
+Без образца таблица рисуется здесь же по EXPECT (в духе таблицы ДТЭК: сетка, тёмные и жёлто-тёмные значки).
 В настоящую папку data ничего не пишет — хранение проверяется во временной папке.
 """
 from __future__ import annotations
@@ -52,6 +53,52 @@ def as_jpeg(raw: bytes, side: int, quality: int = 80) -> bytes:
     out = io.BytesIO()
     im.save(out, "JPEG", quality=quality)
     return out.getvalue()
+
+
+def synth_sample() -> bytes:
+    """Таблица 12 групп × 24 часа по EXPECT, с заголовком-датой и строкой «Оновлено» для распознавания."""
+    from PIL import ImageDraw, ImageFont
+    cw, ch, lw, top = 56, 56, 110, 170
+    W, H = lw + 24 * cw + 30, top + 13 * ch + 120
+    im = Image.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeui.ttf", 40)
+        small = ImageFont.truetype(r"C:\Windows\Fonts\segoeui.ttf", 22)
+    except OSError:
+        font = small = ImageFont.load_default()
+    d.text((lw, 40), "Графік відключень на 4 грудня 2026", fill=(20, 20, 20), font=font)
+    y0 = top + ch                                  # шапка с часами — строка над группами
+    for h in range(24):
+        d.text((lw + h * cw + 8, top + 14), f"{h:02d}", fill=(60, 60, 60), font=small)
+    dark, yellow = (35, 35, 35), (255, 200, 0)
+    for r, g in enumerate(schedule.GROUPS):
+        d.text((14, y0 + r * ch + 14), g, fill=(40, 40, 40), font=small)
+        for h in range(24):
+            a, b = h * 60, h * 60 + 60
+            off = [max(a, x) for x, y in EXPECT[g] if x < b and y > a] and \
+                  sum(min(b, y) - max(a, x) for x, y in EXPECT[g] if x < b and y > a)
+            if not off:
+                continue
+            first = any(x <= a and y >= a + 30 for x, y in EXPECT[g])
+            cx, cy = lw + h * cw + cw // 2, y0 + r * ch + ch // 2
+            box = (cx - 15, cy - 18, cx + 15, cy + 18)
+            if off >= 60:
+                d.rectangle(box, fill=dark)
+            else:                                  # тёмное — сначала: первые полчаса = тёмный верх, жёлтый низ
+                top_c, bot_c = (dark, yellow) if first else (yellow, dark)
+                d.rectangle((box[0], box[1], box[2], cy), fill=top_c)
+                d.rectangle((box[0], cy, box[2], box[3]), fill=bot_c)
+    grid = (190, 190, 190)
+    for i in range(14):                            # шапка + 12 групп
+        y = top + i * ch
+        d.line((0, y, W - 30, y), fill=grid, width=2)
+    for i in range(25):
+        x = lw + i * cw
+        d.line((x, top, x, top + 13 * ch), fill=grid, width=2)
+    d.line((0, top, 0, top + 13 * ch), fill=grid, width=2)
+    d.text((lw, top + 13 * ch + 40), "Оновлено: 03.12.2026 21:27", fill=(60, 60, 60), font=small)
+    return png(im)
 
 
 def png(im: Image.Image) -> bytes:
@@ -215,10 +262,7 @@ def test_shift() -> None:
 
 def main() -> int:
     test_shift()
-    if len(sys.argv) < 2:
-        print("usage: test_schedule.py <sample image>")
-        return 2
-    raw = Path(sys.argv[1]).read_bytes()
+    raw = Path(sys.argv[1]).read_bytes() if len(sys.argv) > 1 else synth_sample()
     test_parse(raw)
     test_dates()
     with tempfile.TemporaryDirectory(prefix="gendome_schedule_") as tmp:

@@ -584,11 +584,13 @@ async function loadSettings() {
   $$(".stepper").forEach(st => {
     const k = st.dataset.k, mn = +st.dataset.min, mx = +st.dataset.max, step = +st.dataset.step, unit = st.dataset.unit;
     st.innerHTML = `<button>−</button><span class="v"></span><button>+</button>`;
-    const v = $(".v", st), set = n => { S[k] = Math.min(mx, Math.max(mn, n)); v.textContent = `${st.dataset.sign && S[k] > 0 ? "+" : ""}${S[k]} ${unit}`; };
+    const off = "off" in st.dataset;              // ниже минимума — «выкл» (0)
+    const v = $(".v", st), set = n => { S[k] = off && n < mn ? 0 : Math.min(mx, Math.max(mn, n));
+      v.textContent = off && !S[k] ? "выкл" : `${st.dataset.sign && S[k] > 0 ? "+" : ""}${S[k]} ${unit}`; };
     set(S[k]);
     const [minus, plus] = $$("button", st);
     minus.onclick = () => { set(S[k] - step); scheduleSave(); };
-    plus.onclick = () => { set(S[k] + step); scheduleSave(); };
+    plus.onclick = () => { set(off && !S[k] ? mn : S[k] + step); scheduleSave(); };
   });
   $$("input[data-k]:not(.switch)").forEach(i => {
     i.value = i.dataset.num ? String(S[i.dataset.k] ?? "").replace(".", ",") : S[i.dataset.k] || "";
@@ -641,9 +643,21 @@ const tgStatus = (t, cls = "") => { const s = $("#tg-status"); s.textContent = t
 $("#tg-find").onclick = async () => {
   if (!S.tg_token) return tgStatus("Сначала вставь токен бота.", "amber");
   tgStatus("Ищу…");
-  const r = await API.tg_find(S.tg_token);
-  if (r.chat) { S.tg_chat = r.chat; $("input[data-k=tg_chat]").value = r.chat; scheduleSave(); tgStatus(`Нашёл чат ${r.info} — нажми «Проверка».`, "green"); }
-  else tgStatus(`Не нашёл: ${r.info}`, "amber");
+  const r = await API.tg_find(S.tg_token), pick = $("#tg-pick");
+  pick.hidden = true;
+  if (!r.chats || !r.chats.length) return tgStatus(`Не нашёл: ${r.error}`, "amber");
+  // кто угодно может написать боту — чат выбирает человек, а не «последний написавший»
+  tgStatus(r.chats.length > 1 ? "Боту писали несколько чатов — выбери свой:" : "Это твой чат? Сюда будут приходить уведомления и ответы бота.", "");
+  pick.innerHTML = r.chats.map((c, i) => `<button class="btn" data-i="${i}">${esc(c.name)} · ${esc(c.id)}</button>`).join("") +
+    `<button class="btn ghost" data-i="-1">Это не я</button>`;
+  pick.hidden = false;
+  pick.querySelectorAll("button").forEach(b => b.onclick = () => {
+    pick.hidden = true;
+    const c = r.chats[+b.dataset.i];
+    if (!c) return tgStatus("Отправь боту /start из своего Telegram и нажми «Найти мой чат» ещё раз.", "amber");
+    S.tg_chat = c.id; $("input[data-k=tg_chat]").value = c.id; scheduleSave();
+    tgStatus(`Выбран чат ${c.name} — нажми «Проверка».`, "green");
+  });
 };
 $("#tg-test").onclick = async () => {
   if (!S.tg_token || !S.tg_chat) return tgStatus("Нужны токен и ID чата.", "amber");

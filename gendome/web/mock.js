@@ -29,7 +29,7 @@
     const out = 150 + 80 * rnd() + (new Date(t * 1000).getHours() > 18 ? 90 : 0);
     hours.push({ t, out, grid: out * (1 - off) + 300 * rnd(), batt: out * off, peak: out * 1.6, current: t + H > now });
   }
-  let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, tg_sched_card: true, sched_groups: "4.1", offset_x: 0 };
+  let S = { notify: true, sound: true, low_warn: 20, hibernate: true, hibernate_at: 10, hibernate_delay: 60, tg: true, tg_token: "123:abc", tg_chat: "5551234", alerts: true, alert_load: 90, alert_temp: 45, alert_volt_low: 200, alert_volt_high: 250, tg_commands: true, tg_daily: true, tg_daily_hour: 21, tariff: 4.32, group: "2.1", sched_warn: 30, act_power_saver: false, act_brightness: 0, act_close: "", act_cmd_off: "", act_cmd_on: "", sched_source: "oem", tg_quiet: true, tg_quiet_from: 23, tg_quiet_to: 7, tg_monthly: true, sched_shift: 1, tg_sched_card: true, sched_groups: "4.1", offset_x: 0 };
   const P = v => Promise.resolve(v);
   window.MOCK_API = {
     live: () => P(location.search.includes("fault") ? { online: true, soc: 70, input_w: 900, output_w: 180, grid: true, grid_v: 182, faults: ["Пониженное напряжение на входе переменного тока (в сети 182 В)"], cells: [], loads: [] } : location.search.includes("grid") ? { online: true, status: "", soc: 62, input_w: 1400, output_w: 180, minutes: 95, charging: true, grid: true, solar_w: 0,
@@ -48,7 +48,7 @@
     usage: () => P({ now, hours, folder: "", load_step: 300, loads: [{ start: now - 5 * H, end: now - 4.8 * H, w: 1850, wh: 370 }, { start: now - 2 * H, end: now - 1.2 * H, w: 620, wh: 496 }, { start: now - 30 * H, end: now - 29.5 * H, w: 2100, wh: 1050 }] }),
     schedule_refresh: () => P({ ok: true, days: [] }),
     settings_get: () => P({ ...S }), settings_save: d => { S = { ...S, ...d }; return P(true); }, ble_set: off => { S.ble_off = !!off; return P(S.ble_off); }, faults: () => P([{ text: "Пониженное напряжение на входе переменного тока (в сети 182 В)", t: now - 600, end: null }, { text: "Нагрузка близка к пределу", t: now - 30 * H, end: now - 30 * H + 240 }]),
-    tg_find: () => P({ chat: "5551234", info: "Тест" }), tg_test: () => P({ ok: true, error: "" }),
+    tg_find: () => P({ chats: [{ id: "5551234", name: "Тест (@test)" }, { id: "777", name: "Чужой" }], error: "" }), tg_test: () => P({ ok: true, error: "" }),
     demo_toast: () => P(true), open_folder: () => P(true), pending_tab: () => P(null),
     battery: () => P({ points: [1, 2, 3, 4, 5].map(i => ({ t: now - (6 - i) * 2 * D, used: 8 + i * 3, wh: (8 + i * 3) * (22 - i * .2), whpp: 22 - i * .2 })), whpp: 21.4, n: 5, usable_kwh: 2.14, health: { pct: 96, first_kwh: 2.16, last_kwh: 2.08, n: 5 } }),
     schedule_get: () => P({ available: true, shift: 1, source: "oem", sources: [["oem", "Одесская область (ДТЭК)"]], group: "2.1", groups: ["1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1", "4.2", "5.1", "5.2", "6.1", "6.2"], now,

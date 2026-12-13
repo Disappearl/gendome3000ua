@@ -157,8 +157,14 @@ class Api:
                 return str(chat), str(name)
             except (OSError, ValueError, TypeError):
                 return None
-        chat, info = tg.find_chat(token or "", last_chat)
-        return {"chat": chat, "info": info}
+        chats, err = tg.find_chats(token or "")
+        if not chats:
+            saved = last_chat()
+            if saved:
+                chats = [saved]
+            elif not err:
+                err = "боту пока никто не писал — отправь ему /start и нажми ещё раз"
+        return {"chats": [{"id": c, "name": n} for c, n in chats], "error": "" if chats else err}
 
     # --- батарея ---
     def faults(self):

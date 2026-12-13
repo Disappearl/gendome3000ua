@@ -95,29 +95,31 @@ def send_async(token: str, chat: str, text: str, silent: bool = False) -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
-def find_chat(token: str, last_chat=None) -> tuple[str | None, str]:
-    """Чат, откуда боту последним написали (нужно сначала отправить боту /start).
+def chat_label(chat: dict) -> str:
+    """Как показать чат человеку: имя, @ник, для групп — «группа»."""
+    name = " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x) or chat.get("title") or ""
+    if chat.get("username"):
+        name = f"{name} (@{chat['username']})" if name else "@" + chat["username"]
+    if chat.get("type") in ("group", "supergroup", "channel"):
+        name = f"группа «{name}»" if name else "группа"
+    return name or "без имени"
 
-    last_chat() -> (чат, имя) | None — запасной источник: кого запомнила полоска, пока сама слушала бота.
-    """
+
+def find_chats(token: str) -> tuple[list[tuple[str, str]], str]:
+    """Все чаты, которые писали боту (новые первыми): [(id, как показать)], ошибка."""
     try:
         r = _call(token, "getUpdates")
     except Exception as e:  # noqa: BLE001
-        saved = last_chat() if last_chat is not None else None
-        return saved if saved else (None, _error(e))
+        return [], _error(e)
     if not r.get("ok"):
-        return None, r.get("description", "ошибка")
+        return [], r.get("description", "ошибка")
+    out: list[tuple[str, str]] = []
     for upd in reversed(r.get("result", [])):
         msg = upd.get("message") or upd.get("edited_message") or {}
         chat = msg.get("chat") or {}
-        if "id" in chat:
-            name = chat.get("first_name") or chat.get("title") or chat.get("username") or ""
-            return str(chat["id"]), name
-    if last_chat is not None:                      # опрос занят полоской — она запомнила, кто писал последним
-        saved = last_chat()
-        if saved:
-            return saved
-    return None, "боту пока никто не писал — отправь ему /start и нажми ещё раз"
+        if "id" in chat and str(chat["id"]) not in (c for c, _ in out):
+            out.append((str(chat["id"]), chat_label(chat)))
+    return out, ""
 
 
 # ---------------------------------------------------------------- приём команд и картинок
@@ -187,7 +189,7 @@ class Poller(threading.Thread):
         if "id" not in who:
             return
         if self.remember:
-            self.remember(str(who["id"]), who.get("first_name") or who.get("title") or who.get("username") or "")
+            self.remember(str(who["id"]), chat_label(who))
         if str(who["id"]) != chat:                 # чужим не отвечаем
             return
         age = now - float(msg.get("date") or now)

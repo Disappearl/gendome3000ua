@@ -63,13 +63,17 @@ def status_text(r: Reading, regs: dict, outage_start: float | None = None) -> st
     lines = []
     if r.grid:
         v = regs.get(380)
-        lines.append(f"🔋 {r.soc} % · свет есть ✅" + (f" ({v / 100:.0f} В)" if v else ""))
+        volt = f" ({v / 100:.0f} В" + (", низкое ⚠️" if v < 20700 else ", высокое ⚠️" if v > 25300 else "") + ")" if v else ""
+        lines.append(f"🔋 {r.soc} % · свет есть ✅{volt}")
     elif r.grid is False:
         since = f", уже {ev.fmt_duration(time.time() - outage_start)}" if outage_start else ""
         lines.append(f"🔋 {r.soc} % · света нет ❌{since}")
     else:
         lines.append(f"🔋 {r.soc} %")
     lines.append(f"Вход {r.input_w if r.input_w is not None else '—'} W · выход {r.output_w if r.output_w is not None else '—'} W")
+    faults = ev.active_faults(regs)
+    if faults:
+        lines.append("⚠️ Станция сообщает: " + "; ".join(faults))
     if r.grid is False:
         m = r.left_min or r.minutes
         if m:
@@ -472,8 +476,10 @@ def graph_png(hours: float = 24) -> bytes | None:
     if len(rows) < 2:
         return None
     k = 2                                        # рисуем вдвое крупнее и сглаживаем уменьшением
-    W, H, L, R, T, B = 900 * k, 420 * k, 56 * k, 70 * k, 46 * k, 40 * k
-    pw, ph = W - L - R, H - T - B
+    vs = [r[5] for r in rows if r[5]]
+    VH, VG = (80 * k, 24 * k) if vs else (0, 0)  # полоса напряжения сети под основным графиком
+    W, H, L, R, T, B = 900 * k, 420 * k + VH + VG, 56 * k, 70 * k, 46 * k, 40 * k
+    pw, ph = W - L - R, H - T - B - VH - VG
     img = Image.new("RGB", (W, H), (22, 22, 22))
     d = ImageDraw.Draw(img, "RGBA")
 
@@ -504,8 +510,21 @@ def graph_png(hours: float = 24) -> bytes | None:
     t = dt.datetime.fromtimestamp(t0).replace(minute=0, second=0, microsecond=0) + dt.timedelta(hours=1)
     while t.timestamp() <= now:
         if t.hour % step == 0:
-            d.text((x(t.timestamp()), T + ph + 10 * k), f"{t:%H:%M}", font=f, fill=(150, 150, 150), anchor="mt")
+            d.text((x(t.timestamp()), T + ph + VG + VH + 10 * k), f"{t:%H:%M}", font=f, fill=(150, 150, 150), anchor="mt")
         t += dt.timedelta(hours=1)
+    if vs:
+        vlo = min(200, (min(vs) - 5) // 10 * 10)
+        vhi = max(250, -(-(max(vs) + 5) // 10) * 10)
+        VT = T + ph + VG
+        yv = lambda v: VT + VH - (min(max(v, vlo), vhi) - vlo) / (vhi - vlo) * VH   # noqa: E731
+        for v in (vlo, 230, vhi):
+            d.line([L, yv(v), L + pw, yv(v)], fill=(255, 255, 255, 40 if v == 230 else 22), width=k)
+            d.text((L + pw + 8 * k, yv(v)), f"{v} В", font=f, fill=(150, 150, 150), anchor="lm")
+        for v in (207, 253):
+            if vlo < v < vhi:
+                for xx in range(L, L + pw, 8 * k):
+                    d.line([xx, yv(v), min(xx + 3 * k, L + pw), yv(v)], fill=(255, 107, 94, 110), width=k)
+        d.text((L - 8 * k, VT + VH / 2), "Сеть", font=f, fill=(150, 150, 150), anchor="rm")
 
     def line(idx, yf, color, width):
         seg, prev = [], None
@@ -523,11 +542,13 @@ def graph_png(hours: float = 24) -> bytes | None:
 
     line(3, yp, (106, 169, 255, 230), 1)
     line(1, ys, (94, 214, 130, 255), 2)
+    if vs:
+        line(5, yv, (180, 140, 255, 255), 1)
     last = next((r for r in reversed(rows) if r[1] is not None), None)
     title = "Заряд за сутки" + (f" · сейчас {last[1]} %" if last else "")
     d.text((L, 14 * k), title, font=fb, fill=(235, 235, 235))
-    d.text((W - R, 18 * k), "зелёная — заряд · синяя — выход · жёлтое — без света", font=f, fill=(150, 150, 150),
-           anchor="ra")
+    legend = "зелёная — заряд · синяя — выход · " + ("фиолетовая — напряжение · " if vs else "") + "жёлтое — без света"
+    d.text((W - R, 18 * k), legend, font=f, fill=(150, 150, 150), anchor="ra")
     out = io.BytesIO()
     img.resize((W // k, H // k), Image.LANCZOS).save(out, "PNG")
     return out.getvalue()

@@ -101,6 +101,8 @@ class Settings:
     alerts: bool = True           # тревоги самой станции: перегруз, перегрев, ячейки, неисправности
     alert_load: int = 90          # перегруз: выход ≥ N % от номинала
     alert_temp: int = 45          # перегрев батареи, °C
+    alert_volt_low: int = 200     # напряжение в сети ниже N В держится VOLT_HOLD — предупредить (0 — не следить)
+    alert_volt_high: int = 250    # выше N В (0 — не следить)
     tg_commands: bool = True      # бот отвечает на /status и принимает картинку графика
     tg_daily: bool = True         # сводка за день в Telegram
     tg_daily_hour: int = 21       # … в этот час
@@ -440,6 +442,9 @@ def coerce(default, v):
     if isinstance(default, float) and isinstance(v, str):
         v = v.replace(",", ".").strip() or 0
     return type(default)(v)
+
+
+VOLT_HOLD = 180                   # сколько секунд напряжение должно держаться за порогом
 
 
 FAULTS_FILE = DATA / "faults.json"
@@ -898,6 +903,16 @@ class Tracker:
             if self._hold("load", r.output_w >= limit - (150 if self._on("load") else 0), now, 10, 600):
                 alert("Станция перегружена", f"Выход {r.output_w} W из {RATED_W} W — отключи что-нибудь, "
                                              "иначе станция выключит выход")
+        v = g(380)
+        station_says = any(g(171, 0) >> (b - 1) & 1 for b in (2, 3))   # станция сама сообщает — не дублируем
+        if r.grid and v and not station_says:
+            volt, lo, hi = v / 100, int(s.alert_volt_low), int(s.alert_volt_high)
+            if lo and self._hold("vlow", volt < lo + (3 if self._on("vlow") else 0), now, VOLT_HOLD, 3600):
+                alert("Низкое напряжение в сети", f"{volt:.0f} В уже {VOLT_HOLD // 60} мин (норма 207–253 В). "
+                                                  "Холодильник и насосы в такой сети работают плохо")
+            if hi and self._hold("vhigh", volt > hi - (3 if self._on("vhigh") else 0), now, VOLT_HOLD, 3600):
+                alert("Высокое напряжение в сети", f"{volt:.0f} В уже {VOLT_HOLD // 60} мин (норма 207–253 В). "
+                                                   "Технику без стабилизатора лучше выключить")
         temps = [v / 10 for v in (g(81), g(86)) if v is not None]
         if temps:
             t = max(temps)
